@@ -3,6 +3,7 @@
 
 #include "Instruments/Base/StepSwShift/Teensy41_StepSwShift.h"
 #include "Instruments/Components/InterruptTimer.h"
+#include "Instruments/Components/NoteTable.h"
 #include "Instruments/Components/ShiftRegister/ShiftRegisterFactory.h"
 #include "Arduino.h"
 #include <bitset>
@@ -54,15 +55,10 @@ void Teensy41_StepSwShift::tick()
 
     // Go through every Instrument
     for (int i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; i++) {
-        //If note active increase tick until period reset and toggle pin
-        if (m_activePeriod[i] > 0){
-            if (m_currentTick[i] >= m_activePeriod[i]) {
+        if (m_activePeriodQ8[i] > 0){
+            if (NoteTables::advancePeriodQ8(m_activePeriodQ8[i], m_phaseQ8[i])) {
                 togglePin(i);
-
-                m_currentTick[i] = 0;
-                continue;
             }
-            m_currentTick[i]++;
         }
     }
 }

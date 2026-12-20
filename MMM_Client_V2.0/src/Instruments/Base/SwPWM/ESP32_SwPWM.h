@@ -22,9 +22,9 @@ protected:
     static std::array<uint8_t,Midi::NUM_CH> m_modulationWheel; //Indexed by MIDI channel
 
     //Instrument Attributes
-    static std::array<uint16_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_notePeriod;  //Base Note
-    static std::array<uint16_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_activePeriod;//Note Played
-    static std::array<uint16_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_currentTick; //Timeing
+    static std::array<uint32_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_notePeriodQ8;
+    static std::array<uint32_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_activePeriodQ8;
+    static std::array<uint32_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_phaseQ8;
     static std::bitset<HardwareConfig::MAX_NUM_INSTRUMENTS> m_currentState; //IO
 
     //Vibrato Attributes
