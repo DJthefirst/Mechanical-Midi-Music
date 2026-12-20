@@ -156,7 +156,7 @@ The [workflow file](../.github/workflows/platformio-matrix.yml) describes native
 | `CFG_TIMER_RESOLUTION_US` | `8`; board profiles normally use 1 or 8 | Platform timing profile |
 | `CFG_NOTE_TIMEOUT_MS` | `0`; interpretation differs by instrument | Explicit per-engine timeout policy |
 | `CFG_INSTRUMENT_*`, `CFG_INSTRUMENT_TYPE_VALUE` | Concrete class and compilation gates | Product engine selection |
-| `CFG_MMM_NETWORK_*` | Serial, USB, DIN; other flags are not factory-wired | Transport selection |
+| `CFG_MMM_NETWORK_*` | Serial, USB, DIN, UDP; BLE/RTP are not factory-wired | Transport selection |
 | `CFG_MMM_NETWORK_SERIAL_BAUD` | Required when serial is selected | Transport settings |
 | `USB_MIDI_SERIAL`, `CFG_USB_MIDI_PID` | Teensy USB class and optional PID | Board/product USB settings |
 | `CFG_COMPONENT_*` | PWM, shift register, multiphase, limits | Derived component dependencies |
@@ -381,23 +381,85 @@ CURRENT:
 * Transmit converts channels back to 1-16. Pitch bend converts unsigned 14-bit value to the SDK's signed value by subtracting 8192. It flushes using `send_now()`.
 * Product descriptor name is compiled from `CFG_DEVICE_NAME`; the initializer expands 32 characters. Runtime SysEx renaming does not change USB enumeration identity.
 * Optional `CFG_USB_MIDI_PID` patches product-ID bytes before `usb_init()`; no custom VID or per-device USB serial-number policy is defined here.
-* The active dispatcher substitutes an inert USB adapter on unsupported platforms, including `esp32dev`. Some ESP32 products therefore compile with USB selected but have no working USB MIDI transport.
+* `CFG_MMM_NETWORK_USB` selects a backend only on Teensy 4.1 or ESP32-S3. On unsupported targets, including `esp32dev`, no USB MIDI backend is compiled or registered. Serial MIDI remains a separate transport.
 
 **Compatibility defect:** Current transmit removes `F0` and calls the SDK with `hasTerm=true`. The installed Teensy core selects its already-terminated-buffer path and does not add `F0`. Thus the raw output is not a conforming complete SysEx frame. A replacement SHALL send the complete `F0 ... F7` buffer in the already-framed mode, or send only the interior in the SDK's add-framing mode. Verify host-visible bytes, not the adapter's comments or successful compilation.
 
 Oversized/chunked SysEx and USB real-time receive semantics require explicit adapter tests; the current generic non-SysEx receive reconstruction is not proof of correct system-message handling.
 
-### 4.4 Unimplemented and historical network types
+### 4.4 DIN and UDP
+
+DIN uses the selected hardware UART at 31,250 baud, 8N1. It uses the same
+stream parser as Serial with independent running status and SysEx state.
+It does not send diagnostic text on the MIDI wire.
+
+UDP uses ESP32 station Wi-Fi or Teensy 4.1 native Ethernet. The default receive
+port is 5004 and the default multicast group is `239.255.77.77`. The adapter
+accepts unicast on the same port; setting the group to `0.0.0.0` disables
+multicast. A datagram contains one complete raw MIDI message (1–128 bytes)
+including status and, for SysEx, both delimiters. Split messages, running status
+across datagrams, and multiple messages in a datagram are not supported.
+Replies go by unicast to the source IP and port of the latest valid datagram.
+Unsolicited sends have no destination until a peer sends a valid datagram.
+UDP does not add delivery, ordering, session, or authentication guarantees.
+This transport does not implement RTP-MIDI or the historical UDP prototype.
+
+ESP32 UDP disables Wi-Fi modem sleep by default to reduce delivery
+jitter. For battery-powered builds, define `CFG_MMM_NETWORK_UDP_WIFI_ALLOW_SLEEP`
+to keep the default Wi-Fi power-saving behavior at the cost of higher jitter.
+
+**UDP discovery:** Enable `network_udp` on each client and keep multicast
+enabled. Clients obtain their own IP addresses via DHCP. On the server
+(`192.168.1.22` in this setup), send `F0 7D 7F 7F 00 00 02 F7` to
+`239.255.77.77:5004` as one binary datagram and receive on the same socket.
+`00 00` is the broadcast device ID, so every client that receives the
+request sends a unicast response back to the server's source IP and port.
+Collect replies over a receive window rather than stopping at the first one.
+For each reply, use its device ID and UDP source endpoint to address that
+client; rediscover if a DHCP lease changes. UDP replies can be lost, so
+retry discovery if needed. Do not assign the server address to any client
+or use it as the multicast group.
+
+To enable a transport, add the instrument's `network_din` or `network_udp`
+flag group to its `build_flags`. For a captive portal example, see the
+`PwmHw_esp32dev` section in [PwmHw.ini](../src/config/Example/PwmHw.ini);
+it enables UDP and the portal only for the ESP32 variant.
+Set DIN pins in the board section. For ESP32 UDP, copy
+[Wifi.ini.example](../src/config/Addons/Wifi/Wifi.ini.example) to `Wifi.ini` in
+the same folder, fill in the settings for your chosen mode, then include that
+mode's `build_flags` in the ESP32 board section. Git ignores local Wi-Fi `.ini`
+files. Instrument profiles use the shared UDP address and port from
+[Udp.ini](../src/config/Addons/Udp.ini).
+
+| Build profile | Additional settings |
+| --- | --- |
+| `network_din` | Set `CFG_MMM_NETWORK_DIN_RX_PIN` and `CFG_MMM_NETWORK_DIN_TX_PIN`. ESP32 requires both and routes them to UART1. Teensy defaults to RX 0/TX 1; if you override them, both pins must belong to the same hardware UART. |
+| `network_udp` on Teensy | Connect a native Ethernet jack/magjack. The interface uses DHCP and the board's factory MAC. |
+| `network_udp` + `${WifiUdp.build_flags}` on ESP32 | Set the SSID and password in the local Wi-Fi add-on. No portal code is included. |
+| `network_udp` + `${WifiUdpPortal.build_flags}` on ESP32 | Set a private setup AP password (8 to 63 characters) in the local Wi-Fi add-on. If offline for about 15 seconds, join `MMM-Setup-…` and open `http://192.168.4.1`. The device saves submitted credentials and closes the AP when connected. Make the old network unavailable to reopen the portal and change credentials. |
+
+Set `CFG_MMM_NETWORK_UDP_PORT` and `CFG_MMM_NETWORK_UDP_ADDRESS` in the shared
+UDP add-on to override the defaults. Keep real credentials out of source
+control and use UDP MIDI only on a trusted LAN.
+
+**Resource and timing conflicts:** DIN requires proper electrical MIDI IN/OUT
+circuitry and a dedicated UART. Check its GPIOs against host serial, native USB,
+instrument outputs, shift registers, LEDs, and SD/SPI. Long DIN writes can
+wait for UART buffer space. The ESP32 portal owns AP-mode Wi-Fi and uses
+DNS/53 and HTTP/80 while active; slow setup clients may delay loop-driven work
+such as MIDI routing. Do not run another Wi-Fi manager or services on those
+ports. Teensy's NativeEthernet uses one `IntervalTimer` channel for FNET
+polling; leave a channel available and check instrument timing under network
+load. Do not initialize a second native Ethernet stack.
+
+### 4.5 Unimplemented and historical network types
 
 | Type | Reviewed status | Extension requirement |
 | --- | --- | --- |
-| DIN | Active header/implementation are placeholders | UART MIDI codec plus board-specific physical interface |
-| UDP | Only [historical implementation](../LegacyCode/NetworkUDP.cpp); not registered by active factory | Define datagram framing, destination/session routing, ordering/loss and discovery |
 | RTP MIDI | [Historical experiment](../LegacyCode/NetworkRTP.cpp); note callbacks, incomplete send paths | Reuse standard session/timing stack; normalize full supported message set |
 | BLE MIDI | [Historical experiment](../LegacyCode/NetworkBLE.cpp); incomplete transmit and malformed callback status construction | Standard BLE MIDI framing/timestamps and bounded ingress queue |
-| ESP32 USB MIDI | No active backend | Distinguish USB-capable MCU variants from USB-to-UART bridges |
 
-No normative interoperable UDP port, BLE session or RTP extension is established by those experiments. Configuration contains multicast `224.5.6.7`, web port 80 and a field named OTA port with value 8337; these are not an active network contract. Do not promote embedded historical connection credentials into shared build configuration or this ICD.
+The legacy UDP settings and OTA code are not part of the active UDP contract.
 
 ## 5. MIDI-compatible event behavior within MMM
 
@@ -879,6 +941,21 @@ A platform capability descriptor SHALL include:
 
 LEDC's even-channel assignment is intended to avoid shared timers on classic ESP32. Do not generalize "eight independent channels" to every ESP32 variant. Teensy PWM pins can share a hardware submodule; do not assume every configured PWM pin is independently tunable. Hardware frequency/duty feasibility and cross-voice isolation require measurement.
 
+On Teensy 4.1, GPIO 2 and 3 share FlexPWM4 submodule 2, and GPIO 6 and 9
+share FlexPWM2 submodule 2. Changing the frequency of either pin in a pair
+retunes both. Use software PWM if GPIO 2 and 3 must play different pitches
+without rewiring.
+
+The [Teensy41HwPwm user profile](../src/config/User/Teensy41HwPwm.ini) uses
+20 independent PWM timers available on the regular headers. Instrument
+outputs follow ascending GPIO order, starting at GPIO 0. GPIO 13 also
+drives the onboard LED, and GPIO 0 and 1 are not available for Serial1 DIN
+in this map. The SD socket and QSPI expansion pads are not used for PWM.
+
+For one note per MIDI channel, select Straight Through with channels 1 and 2
+and outputs 1 and 2 enabled. Round Robin Balance instead shares the outputs
+between channels and can replace a note once both outputs are busy.
+
 The ESP32 code uses the older `timerBegin(0,80,true)`/LEDC APIs. Pin the supported framework release or implement version-specific adapters; newer SDK signatures are not interchangeable.
 
 ### 10.4 Timer ownership, synchronization and ISR rules
@@ -905,11 +982,11 @@ bendSemitones = (bend - 8192) * 2 / 8192
 fBent = f(note) * 2^(bendSemitones/12)
 ```
 
-CURRENT hardware PWM uses the stored 128-entry frequency table. Software timing uses a stored full-period table in microseconds, with low-note periods saturated at 65535. It divides by configured resolution (or twice that resolution) using integer division. Tick loops compare the current counter to the target before incrementing, so the edge interval is `(targetTicks + 1) * actualTimerPeriod`, not simply `targetTicks * configuredTimerPeriod`. A toggled square wave has two edge intervals per cycle.
+Hardware PWM uses the stored 128-entry frequency table. Software PWM computes the interval between output transitions from the same table and preserves fractional timer ticks with a Q8 phase accumulator.
 
-Some profiles define `CFG_PWM_NOTES_DOUBLE` while drivers check `PWM_NOTES_DOUBLE`; this can change output pitch by approximately an octave relative to the intended profile. ESP32 timer clamping can also disagree with table calculations if configured below 8 us. Multiphase pitch additionally depends on steps per table cycle.
+The `PwmSw_esp32dev` profile sets `CFG_PWM_NOTES_DOUBLE` so its square wave makes two transitions per MIDI note cycle and matches the hardware PWM pitch. Without that flag, the software PWM pin toggles once per MIDI note cycle, yielding an octave-lower square wave. This can be intentional for mechanisms that respond to both edges. ESP32 timer clamping can also disagree with table calculations if configured below 8 us. Multiphase pitch additionally depends on steps per table cycle.
 
-For a scratch implementation of the nominal software timing, the stored period table corresponds to microsecond full-cycle periods rounded to the nearest integer and saturated at 65535. Divide that period by the selected full/half-cycle divisor using integer division, then apply the bend multiplier inversely to period and truncate to integer ticks (minimum one). The checked-in explicit table remains the authority for byte-for-byte legacy calculation comparisons; the hardware-frequency table uses six-decimal equal-tempered values.
+The legacy integer timing used a stored microsecond full-period table capped at 65535 and integer tick intervals; it does not describe the current fractional scheduler.
 
 CURRENT optional vibrato math, when the relevant compile gates actually enable it:
 
@@ -1550,7 +1627,7 @@ These are configuration values, **not validated electrical designs**. `T` = Teen
 | Teensy41HwPwm | Teensy 4.1 HW PWM | `0041` | 12/8 | 10000 | Yes | No | No |
 | Teensy41SwPwm | Teensy 4.1 SW PWM | `0043` | 16/10 | 10000 | Yes | No | No |
 
-Both suffixes `_teensy41` and `_esp32dev` exist for each prefix. USB selected on E means the inert unsupported adapter, not working USB MIDI. Device names can exceed the standalone SET-name 19-byte limit.
+Both suffixes `_teensy41` and `_esp32dev` exist for each prefix. USB selected on E means the flag is present but no USB MIDI backend is built. Device names can exceed the standalone SET-name 19-byte limit.
 
 ### A.2 PWM/step/phase pins in configured order
 

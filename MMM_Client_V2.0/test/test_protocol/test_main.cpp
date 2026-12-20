@@ -1,6 +1,7 @@
 #include <unity.h>
 
 #include "MsgHandling/MidiMessage.h"
+#include "Networks/MidiStreamParser.h"
 #include "Networks/NetworkUSB/ESP32_S3_USBMidiCodec.h"
 #include "Utility/Crc8.h"
 
@@ -98,6 +99,78 @@ void test_usb_midi_codec_preserves_sysex_across_realtime_message() {
     TEST_ASSERT_EQUAL_UINT8(5, result.message->length);
 }
 
+namespace {
+struct MidiInput {
+    const uint8_t* bytes;
+    size_t remaining;
+    size_t available() const { return remaining; }
+    int read() { --remaining; return *bytes++; }
+};
+}
+
+void test_midi_stream_retains_partial_message_and_running_status() {
+    MidiStreamParser parser;
+    const uint8_t first[] = {0x90, 60, 0xF8};
+    MidiInput input{first, sizeof(first)};
+    const auto clock = parser.read(input);
+    TEST_ASSERT_TRUE(clock.has_value());
+    TEST_ASSERT_EQUAL_HEX8(0xF8, clock->buffer[0]);
+    TEST_ASSERT_FALSE(parser.read(input).has_value());
+
+    const uint8_t next[] = {100, 61, 101, 0xF6, 62, 102};
+    input = {next, sizeof(next)};
+    const auto note = parser.read(input);
+    TEST_ASSERT_TRUE(note.has_value());
+    const uint8_t expected[] = {0x90, 60, 100};
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, note->buffer.data(), sizeof(expected));
+    const auto running = parser.read(input);
+    TEST_ASSERT_TRUE(running.has_value());
+    const uint8_t expectedRunning[] = {0x90, 61, 101};
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expectedRunning, running->buffer.data(), sizeof(expectedRunning));
+    const auto tune = parser.read(input);
+    TEST_ASSERT_TRUE(tune.has_value());
+    TEST_ASSERT_EQUAL_HEX8(0xF6, tune->buffer[0]);
+    TEST_ASSERT_FALSE(parser.read(input).has_value());
+}
+
+void test_midi_stream_recovers_after_oversized_sysex() {
+    MidiStreamParser parser;
+    uint8_t bytes[MAX_PACKET_LENGTH + 4]{};
+    bytes[0] = 0xF0;
+    bytes[MAX_PACKET_LENGTH] = 0xF7;
+    bytes[MAX_PACKET_LENGTH + 1] = 0x90;
+    bytes[MAX_PACKET_LENGTH + 2] = 60;
+    bytes[MAX_PACKET_LENGTH + 3] = 100;
+    MidiInput input{bytes, sizeof(bytes)};
+    const auto note = parser.read(input);
+    TEST_ASSERT_TRUE(note.has_value());
+    const uint8_t expected[] = {0x90, 60, 100};
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, note->buffer.data(), sizeof(expected));
+    TEST_ASSERT_FALSE(parser.read(input).has_value());
+}
+
+void test_udp_frame_requires_one_complete_message() {
+    MidiMessage message;
+    message.buffer = {0xF8};
+    message.length = 1;
+    TEST_ASSERT_TRUE(MidiStreamParser::isCompleteMessage(message));
+    message.buffer = {0xC0, 12};
+    message.length = 2;
+    TEST_ASSERT_TRUE(MidiStreamParser::isCompleteMessage(message));
+    message.buffer = {0x90, 60, 100, 0xF8};
+    message.length = 4;
+    TEST_ASSERT_FALSE(MidiStreamParser::isCompleteMessage(message));
+    message.length = 2;
+    TEST_ASSERT_FALSE(MidiStreamParser::isCompleteMessage(message));
+    message.buffer = {0xF0, 0x7D, 0xF7};
+    message.length = 3;
+    TEST_ASSERT_TRUE(MidiStreamParser::isCompleteMessage(message));
+    message.buffer[2] = 0;
+    TEST_ASSERT_FALSE(MidiStreamParser::isCompleteMessage(message));
+    message.length = MAX_PACKET_LENGTH + 1;
+    TEST_ASSERT_FALSE(MidiStreamParser::isCompleteMessage(message));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_sysex_constructor_creates_complete_packet);
@@ -107,5 +180,8 @@ int main(int, char**) {
     RUN_TEST(test_usb_midi_codec_round_trips_note_on);
     RUN_TEST(test_usb_midi_codec_reassembles_fragmented_sysex);
     RUN_TEST(test_usb_midi_codec_preserves_sysex_across_realtime_message);
+    RUN_TEST(test_midi_stream_retains_partial_message_and_running_status);
+    RUN_TEST(test_midi_stream_recovers_after_oversized_sysex);
+    RUN_TEST(test_udp_frame_requires_one_complete_message);
     return UNITY_END();
 }

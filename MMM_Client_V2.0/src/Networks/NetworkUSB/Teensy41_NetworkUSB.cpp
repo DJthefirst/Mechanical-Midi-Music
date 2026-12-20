@@ -7,7 +7,7 @@
 
 #include "Teensy41_NetworkUSB.h"
 
-#if defined(CFG_MMM_NETWORK_USB) && (defined(ARDUINO_TEENSY41) || defined(__IMXRT1062__))
+#ifdef MMM_USB_MIDI_TEENSY41
 
 #include "Constants.h"
 #include <algorithm>
@@ -147,4 +147,4 @@ void Teensy41_NetworkUSB::sendString(const String& message) {
     #endif
 }
 
-#endif /* CFG_MMM_NETWORK_USB && TEENSY41 */
+#endif /* MMM_USB_MIDI_TEENSY41 */

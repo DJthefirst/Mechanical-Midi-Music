@@ -1,6 +1,8 @@
 #pragma once
 
-#if defined(CFG_MMM_NETWORK_USB) && defined(CFG_ESP32_S3)
+#include "NetworkUSBTarget.h"
+
+#ifdef MMM_USB_MIDI_ESP32_S3
 
 #include "Networks/INetwork.h"
 #include "Networks/NetworkUSB/ESP32_S3_USBMidiCodec.h"

@@ -1,8 +1,8 @@
-#include <Arduino.h>
 #include "ESP32_S3_NetworkUSB.h"
 
-#if defined(CFG_MMM_NETWORK_USB) && defined(CFG_ESP32_S3)
+#ifdef MMM_USB_MIDI_ESP32_S3
 
+#include <Arduino.h>
 #include "Config.h"
 #include "USB.h"
 #include "esp32-hal-tinyusb.h"

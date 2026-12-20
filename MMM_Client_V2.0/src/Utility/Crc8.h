@@ -1,3 +1,4 @@
+// Computes an 8-bit cyclic redundancy check (CRC-8) for a byte buffer using polynomial 0x07.
 #pragma once
 
 #include <cstddef>

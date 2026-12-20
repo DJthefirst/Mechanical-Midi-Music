@@ -1,0 +1,13 @@
+; Copy to Wifi.ini in this folder; .ini files here are ignored by Git.
+; In the ESP32 instrument's board build_flags, include its network_udp group
+; and exactly one of ${WifiUdp.build_flags} or ${WifiUdpPortal.build_flags}.
+
+[WifiUdp]
+build_flags =
+    -D CFG_MMM_NETWORK_UDP_WIFI_SSID="\"your-ssid\""
+    -D CFG_MMM_NETWORK_UDP_WIFI_PASSWORD="\"your-wifi-password\""
+
+[WifiUdpPortal]
+build_flags =
+    -D CFG_MMM_NETWORK_UDP_WIFI_PORTAL
+    -D CFG_MMM_NETWORK_UDP_PORTAL_PASSWORD="\"your-setup-password\""

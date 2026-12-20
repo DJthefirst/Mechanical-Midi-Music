@@ -7,3 +7,4 @@
 .vscode/ipch
 ../C#Server
 Reports
+/src/config/Addons/Wifi/*.ini

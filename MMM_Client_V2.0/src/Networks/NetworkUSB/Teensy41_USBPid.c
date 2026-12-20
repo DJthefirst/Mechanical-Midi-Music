@@ -19,8 +19,9 @@
  *   -D CFG_USB_MIDI_PID=0x0500
  */
 
-#if (defined(ARDUINO_TEENSY41) || defined(__IMXRT1062__)) \
-    && defined(CFG_MMM_NETWORK_USB) && defined(CFG_USB_MIDI_PID)
+#include "NetworkUSBTarget.h"
+
+#if defined(MMM_USB_MIDI_TEENSY41) && defined(CFG_USB_MIDI_PID)
 
 #define USB_DESC_LIST_DEFINE
 #include <usb_desc.h>
@@ -42,4 +43,4 @@ void startup_middle_hook(void) {
     desc[USB_DEV_DESC_PID_OFFSET + 1] = ((CFG_USB_MIDI_PID) >> 8) & 0xFF;
 }
 
-#endif /* TEENSY41 && CFG_MMM_NETWORK_USB && CFG_USB_MIDI_PID */
+#endif /* MMM_USB_MIDI_TEENSY41 && CFG_USB_MIDI_PID */

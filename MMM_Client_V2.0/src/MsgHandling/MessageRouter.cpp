@@ -58,8 +58,7 @@ void MessageRouter::processMessages()
         INetwork* const net = m_networkManager->getNetwork(i);
         if (!net) continue;
 
-        // Read message from this specific network
-        if (auto message = net->readMessage(); message.has_value()) {
+        if (auto message = net->readMessage()) {
             processMessage(*message, net);
         }
     }
