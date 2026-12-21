@@ -18,9 +18,9 @@ Initially inspired by **Flanon _ FT Tech Labs** [Musical Orchestra ](https://you
 
   Multiple Communication Protocols
   - MIDI Serial
-  - USB Midi Device
-  - WIFI UDP*
-  - MIDI DIN*
+  - USB MIDI Device
+  - WIFI UDP
+  - MIDI DIN (Untested)
   
   Automatic Note Distribution Methods
   - StraightThrough
