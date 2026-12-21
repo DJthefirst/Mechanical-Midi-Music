@@ -9,6 +9,9 @@
 #ifdef CFG_MMM_NETWORK_DIN
 #include "Networks/NetworkDIN.h"
 #endif
+#ifdef CFG_MMM_NETWORK_UDP
+#include "Networks/NetworkUDP/NetworkUDP.h"
+#endif
 
 #include "INetwork.h"
 #include <vector>
@@ -85,11 +88,14 @@ inline std::unique_ptr<NetworkManager> CreateNetwork(){
 #ifdef CFG_MMM_NETWORK_SERIAL
     net->addNetwork<NetworkSerial>();
 #endif
-#ifdef CFG_MMM_NETWORK_USB
+#ifdef NetworkUSB
     net->addNetwork<NetworkUSB>();
 #endif
 #ifdef CFG_MMM_NETWORK_DIN
     net->addNetwork<NetworkDIN>();
+#endif
+#ifdef CFG_MMM_NETWORK_UDP
+    net->addNetwork<NetworkUDP>();
 #endif
     if(net->numberOfNetworks() == 0){
         // No networks compiled in - handle error as appropriate

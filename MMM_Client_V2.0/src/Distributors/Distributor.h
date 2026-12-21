@@ -28,6 +28,7 @@ using std::int8_t;
 
 //Size of Distributor when convered to Byte array
 constexpr uint8_t DISTRIBUTOR_NUM_CFG_BYTES = 24;
+constexpr uint8_t MAX_DISTRIBUTORS = 64;
 
 //Distributor Bool Value Bit Indexes
 namespace DISTRIBUTOR_BOOL_MASK {
@@ -61,11 +62,11 @@ public:
     explicit Distributor(std::shared_ptr<InstrumentControllerBase> instrumentController);
     ~Distributor();
 
-    // Disable copy (unique_ptr is not copyable) and enable move semantics
+    // Address identity is used for active-note ownership.
     Distributor(const Distributor&) = delete;
     Distributor& operator=(const Distributor&) = delete;
-    Distributor(Distributor&&) noexcept = default;
-    Distributor& operator=(Distributor&&) noexcept = default;
+    Distributor(Distributor&& other) = delete;
+    Distributor& operator=(Distributor&& other) = delete;
 
     /* Determines which instruments the message is for */
     void processMessage(const MidiMessage& message);
@@ -73,14 +74,15 @@ public:
     /* Returns a Byte array representing this Distributor in 7-bit MIDI format */
     std::array<uint8_t,DISTRIBUTOR_NUM_CFG_BYTES> toSerial();
 
-    uint16_t getDistributorBoolValues() const;
-    bool getMuted() const;
-    bool getNoteOverwrite() const;
-    std::bitset<NUM_Channels> getChannels() const;
-    std::bitset<NUM_Instruments> getInstruments() const;
-    DistributionMethod getDistributionMethod() const;
-    uint8_t getMinNote() const;
-    uint8_t getMaxNote() const;
+    // Defined inline: these are read for every note while routing MIDI messages
+    uint16_t getDistributorBoolValues() const { return m_distributorBools; }
+    bool getMuted() const { return m_distributorBools & DISTRIBUTOR_BOOL_MASK::MUTED; }
+    bool getNoteOverwrite() const { return m_distributorBools & DISTRIBUTOR_BOOL_MASK::NOTEOVERWRITE; }
+    std::bitset<NUM_Channels> getChannels() const { return m_channels; }
+    std::bitset<NUM_Instruments> getInstruments() const { return m_instruments; }
+    DistributionMethod getDistributionMethod() const { return m_distributionMethod; }
+    uint8_t getMinNote() const { return m_minNote; }
+    uint8_t getMaxNote() const { return m_maxNote; }
 
     void setDistributor(const uint8_t data[]);
     void setDistributionMethod(DistributionMethod);

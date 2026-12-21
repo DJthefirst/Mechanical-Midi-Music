@@ -15,6 +15,7 @@
 #include "DistributionStrategies.h"
 #include "../Instruments/InstrumentControllerBase.h"
 #include "../Utility/BitManipulation.h"
+#include <algorithm>
 
 Distributor::Distributor(std::shared_ptr<InstrumentControllerBase> instrumentController)
     : m_instrumentController(instrumentController)
@@ -39,7 +40,7 @@ void Distributor::processMessage(const MidiMessage& message){
     uint8_t currentChannel = message.channel();
 
     // Check if this distributor handles this channel
-    if (!channelEnabled(currentChannel)) return;
+    if (!Device::OmniMode && !channelEnabled(currentChannel)) return;
 
     // Check if muted
     if(getMuted()) return;
@@ -115,16 +116,14 @@ void Distributor::stopActiveNotes() {
     // note to avoid hanging notes and clear the tracking pointer.
 
     for (uint8_t i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; ++i) {
-        const void* last = m_instrumentController->getLastDistributor(i);
-        if (last == static_cast<const void*>(this)) {
-            // If instrument is active, stop it. Use stopNote which will
-            // also clear the _lastDistributor entry in most implementations.
+        const Distributor* last = m_instrumentController->getLastDistributor(i);
+        if (last == this) {
             if (m_instrumentController->getNumActiveNotes(i) != 0) {
                 m_instrumentController->stopNote(i, 0, 0, 0);
-            } else {
-                // Ensure the distributor tracking is cleared even if not active
-                m_instrumentController->setLastDistributor(i, nullptr, NONE);
             }
+            // Always release ownership. Polyphonic instruments do not clear it in stopNote(),
+            // and a stale pointer would be inherited by a later distributor at the same address.
+            m_instrumentController->setLastDistributor(i, nullptr, NONE);
         }
     }
 }
@@ -169,40 +168,9 @@ std::array<uint8_t,DISTRIBUTOR_NUM_CFG_BYTES> Distributor::toSerial()
     return distributorObj;
 }
 
-uint16_t Distributor::getDistributorBoolValues() const {
-    return m_distributorBools;
-}
-
-bool Distributor::getMuted() const {
-    return m_distributorBools & DISTRIBUTOR_BOOL_MASK::MUTED;
-}
-
-bool Distributor::getNoteOverwrite() const {
-    return m_distributorBools & DISTRIBUTOR_BOOL_MASK::NOTEOVERWRITE;
-}
-
-//Returns Distributor Channels
-std::bitset<NUM_Channels> Distributor::getChannels() const {
-    return m_channels;
-}
-
-//Returns Distributor Instruments
-std::bitset<NUM_Instruments> Distributor::getInstruments() const {
-    return m_instruments;
-}
-
-//Returns Distribution Method
-DistributionMethod Distributor::getDistributionMethod() const {
-    return m_distributionMethod;
-}
-
-uint8_t Distributor::getMinNote() const {
-    return m_minNote;
-}
-
-uint8_t Distributor::getMaxNote() const {
-    return m_maxNote;
-}
+////////////////////////////////////////////////////////////////////////////////////////////////////
+// Setters
+////////////////////////////////////////////////////////////////////////////////////////////////////
 
 //Configures Distributor from construct (expects 7-bit MIDI format)
 void Distributor::setDistributor(const uint8_t data[]){
@@ -218,11 +186,15 @@ void Distributor::setDistributor(const uint8_t data[]){
     m_instruments = Utility::decodeFrom7Bit<NUM_Instruments>(&data[5]);
     
     // Other fields
-    m_distributionMethod = static_cast<DistributionMethod>(data[10]);
+    const uint8_t method = data[10] & 0x7F;
+    m_distributionMethod = method <= static_cast<uint8_t>(DistributionMethod::Descending)
+        ? static_cast<DistributionMethod>(method)
+        : DistributionMethod::RoundRobinBalance;
     m_minNote = data[12] & 0x7F;
     m_maxNote = data[13] & 0x7F;
+    if (m_minNote > m_maxNote) std::swap(m_minNote, m_maxNote);
     uint16_t boolData = (static_cast<uint16_t>(data[14]) << 7) | static_cast<uint16_t>(data[15]);
-    m_distributorBools = boolData;
+    m_distributorBools = boolData & (DISTRIBUTOR_BOOL_MASK::MUTED | DISTRIBUTOR_BOOL_MASK::NOTEOVERWRITE);
 
     // Update strategy if distribution method changed
     updateDistributionStrategy();
@@ -231,13 +203,16 @@ void Distributor::setDistributor(const uint8_t data[]){
 //Configures Distributor Distribution Method
 void Distributor::setDistributionMethod(DistributionMethod distribution){
     stopActiveNotes();
-    m_distributionMethod = distribution;
+    const uint8_t method = static_cast<uint8_t>(distribution);
+    m_distributionMethod = method <= static_cast<uint8_t>(DistributionMethod::Descending)
+        ? distribution
+        : DistributionMethod::RoundRobinBalance;
     updateDistributionStrategy();
 }
 
 void Distributor::setDistributorBoolValues(uint16_t boolValues){
     stopActiveNotes();
-    m_distributorBools = boolValues;
+    m_distributorBools = boolValues & (DISTRIBUTOR_BOOL_MASK::MUTED | DISTRIBUTOR_BOOL_MASK::NOTEOVERWRITE);
 }
 
 void Distributor::toggleMuted(){
@@ -270,8 +245,9 @@ void Distributor::setNoteOverwrite(bool noteOverwrite){
 //Configures Distributor Minimum and Maximum Notes
 void Distributor::setMinMaxNote(uint8_t minNote, uint8_t maxNote){
     stopActiveNotes();
-    m_minNote = minNote;
-    m_maxNote = maxNote;
+    m_minNote = std::min<uint8_t>(minNote, 127);
+    m_maxNote = std::min<uint8_t>(maxNote, 127);
+    if (m_minNote > m_maxNote) std::swap(m_minNote, m_maxNote);
 }
 
 //Configures Distributor accepted MIDI channels
@@ -289,25 +265,26 @@ void Distributor::setInstruments(std::bitset<NUM_Instruments> instruments){
 //Updates the distribution strategy based on the current method
 void Distributor::updateDistributionStrategy(){
     stopActiveNotes();
+    InstrumentControllerBase* const controller = m_instrumentController.get();
     switch(m_distributionMethod) {
         case DistributionMethod::RoundRobinBalance:
-            m_distributionStrategy = std::make_unique<RoundRobinBalanceStrategy>(this, m_instrumentController);
+            m_distributionStrategy = std::make_unique<RoundRobinBalanceStrategy>(this, controller);
             break;
         case DistributionMethod::RoundRobin:
-            m_distributionStrategy = std::make_unique<RoundRobinStrategy>(this, m_instrumentController);
+            m_distributionStrategy = std::make_unique<RoundRobinStrategy>(this, controller);
             break;
         case DistributionMethod::Ascending:
-            m_distributionStrategy = std::make_unique<AscendingStrategy>(this, m_instrumentController);
+            m_distributionStrategy = std::make_unique<AscendingStrategy>(this, controller);
             break;
         case DistributionMethod::Descending:
-            m_distributionStrategy = std::make_unique<DescendingStrategy>(this, m_instrumentController);
+            m_distributionStrategy = std::make_unique<DescendingStrategy>(this, controller);
             break;
         case DistributionMethod::StraightThrough:
-            m_distributionStrategy = std::make_unique<StraightThroughStrategy>(this, m_instrumentController);
+            m_distributionStrategy = std::make_unique<StraightThroughStrategy>(this, controller);
             break;
         default:
             // Fallback to RoundRobinBalance as default
-            m_distributionStrategy = std::make_unique<RoundRobinBalanceStrategy>(this, m_instrumentController);
+            m_distributionStrategy = std::make_unique<RoundRobinBalanceStrategy>(this, controller);
             break;
     }
 }

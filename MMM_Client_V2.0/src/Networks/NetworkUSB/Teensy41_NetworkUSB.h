@@ -13,7 +13,9 @@
 
 #include "Networks/INetwork.h"
 
-#if defined(CFG_MMM_NETWORK_USB) && (defined(ARDUINO_TEENSY41) || defined(__IMXRT1062__))
+#include "NetworkUSBTarget.h"
+
+#ifdef MMM_USB_MIDI_TEENSY41
 
 class Teensy41_NetworkUSB : public INetwork {
 public:
@@ -24,4 +26,4 @@ public:
     std::optional<MidiMessage> readMessage() override;
 };
 
-#endif /* CFG_MMM_NETWORK_USB && TEENSY41 */
+#endif /* MMM_USB_MIDI_TEENSY41 */

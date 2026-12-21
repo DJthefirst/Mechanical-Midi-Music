@@ -20,7 +20,7 @@ MessageRouter::MessageRouter(
     , m_instrumentController(&instrumentController) {}
 
 // Set callback for device changed notifications
-void MessageRouter::setDeviceChangedCallback(const std::function<void(const MidiMessage&, INetwork*)>& callback)
+void MessageRouter::setDeviceChangedCallback(DeviceChangedCallback callback)
 {
     m_deviceChangedCallback = callback;
 }
@@ -58,8 +58,7 @@ void MessageRouter::processMessages()
         INetwork* const net = m_networkManager->getNetwork(i);
         if (!net) continue;
 
-        // Read message from this specific network
-        if (auto message = net->readMessage(); message.has_value()) {
+        if (auto message = net->readMessage()) {
             processMessage(*message, net);
         }
     }

@@ -7,7 +7,7 @@
 
 #include "Teensy41_NetworkUSB.h"
 
-#if defined(CFG_MMM_NETWORK_USB) && (defined(ARDUINO_TEENSY41) || defined(__IMXRT1062__))
+#ifdef MMM_USB_MIDI_TEENSY41
 
 #include "Constants.h"
 #include <algorithm>
@@ -36,6 +36,16 @@ std::optional<MidiMessage> Teensy41_NetworkUSB::readMessage() {
         const uint16_t copyLen = std::min(len, static_cast<uint16_t>(MAX_PACKET_LENGTH));
         std::copy(sysex, sysex + copyLen, message.buffer.begin());
         message.length = static_cast<uint8_t>(copyLen);
+        return message;
+    }
+
+    // System common and real-time messages (0xF1-0xFF) have no channel. UsbMIDI keeps the
+    // channel of the previous channel message, so it must not be merged into the status byte.
+    if (type >= 0xF0) {
+        message.buffer[0] = type;
+        message.buffer[1] = usbMIDI.getData1();
+        message.buffer[2] = usbMIDI.getData2();
+        message.length = (type == 0xF2) ? 3 : (type == 0xF1 || type == 0xF3) ? 2 : 1;
         return message;
     }
 
@@ -68,30 +78,37 @@ void Teensy41_NetworkUSB::sendMessage(const MidiMessage& message) {
 
     switch (type) {
         case Midi::NoteOff:
+            if (message.length < 3) break;
             usbMIDI.sendNoteOff(message.buffer[1], message.buffer[2], channel);
             break;
 
         case Midi::NoteOn:
+            if (message.length < 3) break;
             usbMIDI.sendNoteOn(message.buffer[1], message.buffer[2], channel);
             break;
 
         case Midi::KeyPressure:
+            if (message.length < 3) break;
             usbMIDI.sendAfterTouchPoly(message.buffer[1], message.buffer[2], channel);
             break;
 
         case Midi::ControlChange:
+            if (message.length < 3) break;
             usbMIDI.sendControlChange(message.buffer[1], message.buffer[2], channel);
             break;
 
         case Midi::ProgramChange:
+            if (message.length < 2) break;
             usbMIDI.sendProgramChange(message.buffer[1], channel);
             break;
 
         case Midi::ChannelPressure:
+            if (message.length < 2) break;
             usbMIDI.sendAfterTouch(message.buffer[1], channel);
             break;
 
         case Midi::PitchBend: {
+            if (message.length < 3) break;
             // Raw MIDI: data1 = LSB (7-bit), data2 = MSB (7-bit)
             // usbMIDI expects a signed value from -8192 to +8191
             const int rawValue  = (static_cast<int>(message.buffer[2]) << 7) | message.buffer[1];
@@ -130,4 +147,4 @@ void Teensy41_NetworkUSB::sendString(const String& message) {
     #endif
 }
 
-#endif /* CFG_MMM_NETWORK_USB && TEENSY41 */
+#endif /* MMM_USB_MIDI_TEENSY41 */

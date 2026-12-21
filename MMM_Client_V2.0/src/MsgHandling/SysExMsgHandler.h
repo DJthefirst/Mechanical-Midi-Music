@@ -18,13 +18,17 @@
 #include <array>
 #include <cstdint>
 #include <optional>
-#include <functional>
 
 // Forward declaration
 class DistributorManager;
 class InstrumentControllerBase;
+class SdMidiPlayer;
 
 class SysExMsgHandler {
+public:
+    // A plain function pointer is all a capture-less callback needs and is lighter than std::function
+    using DeviceChangedCallback = void (*)();
+
 private:
     DistributorManager* m_distributorManager;
     InstrumentControllerBase* m_instrumentController;
@@ -33,7 +37,10 @@ private:
     uint16_t m_destinationId = 0;
     
     // Callback for when device configuration changes
-    std::function<void()> m_deviceChangedCallback;
+    DeviceChangedCallback m_deviceChangedCallback = nullptr;
+#ifdef CFG_EXTRA_SD_MIDI_PLAYER
+    SdMidiPlayer* m_sdMidiPlayer = nullptr;
+#endif
 
 public:
 
@@ -41,7 +48,10 @@ public:
 
     std::optional<MidiMessage> processSysExMessage(const MidiMessage& message);
     
-    void setDeviceChangedCallback(const std::function<void()>& callback);
+    void setDeviceChangedCallback(DeviceChangedCallback callback);
+#ifdef CFG_EXTRA_SD_MIDI_PLAYER
+    void setSdMidiPlayer(SdMidiPlayer& player) { m_sdMidiPlayer = &player; }
+#endif
 
 private:
     bool handleDeviceCommand(const MidiMessage& message, std::optional<MidiMessage>& response);
@@ -78,7 +88,7 @@ private:
     MidiMessage sysExGetDistributorMinMaxNotes(const MidiMessage& message);
     MidiMessage sysExGetDistributorNumPolyphonicNotes(const MidiMessage& message);
     
-    void sysExSetDistributor(const MidiMessage& message);
+    bool sysExSetDistributor(const MidiMessage& message);
     void sysExSetDistributorChannels(const MidiMessage& message);
     void sysExSetDistributorInstruments(const MidiMessage& message);
     void sysExSetDistributorMethod(const MidiMessage& message);
@@ -95,6 +105,8 @@ private:
     // Helper methods
     void broadcastDeviceChanged();
     bool isValidDestination(const MidiMessage& message) const;
+    MidiMessage commandError(const MidiMessage& message, uint8_t errorCode) const;
+    MidiMessage unsupportedCommand(const MidiMessage& message) const;
     
     // Local Storage helpers
     #ifdef CFG_EXTRA_LOCAL_STORAGE

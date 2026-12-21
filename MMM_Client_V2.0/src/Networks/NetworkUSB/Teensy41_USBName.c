@@ -11,7 +11,9 @@
  * flexible-array-member initialiser extension.
  */
 
-#if (defined(ARDUINO_TEENSY41) || defined(__IMXRT1062__)) && defined(CFG_MMM_NETWORK_USB)
+#include "NetworkUSBTarget.h"
+
+#ifdef MMM_USB_MIDI_TEENSY41
 
 #include <usb_names.h>
 
@@ -47,4 +49,4 @@ struct usb_string_descriptor_struct usb_string_product_name = {
 
 #undef CH
 
-#endif /* TEENSY41 && CFG_MMM_NETWORK_USB */
+#endif /* MMM_USB_MIDI_TEENSY41 */

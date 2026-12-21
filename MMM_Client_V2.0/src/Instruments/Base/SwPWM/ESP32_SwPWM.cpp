@@ -14,19 +14,27 @@ struct InterruptLock {
     InterruptLock() { noInterrupts(); }
     ~InterruptLock() { interrupts(); }
 };
+
+#ifdef CFG_PWM_NOTES_DOUBLE
+constexpr uint32_t periodTransitionsPerCycle = 2;
+#else
+constexpr uint32_t periodTransitionsPerCycle = 1;
+#endif
 }
 
 // Define constants for PWM configuration
 constexpr uint8_t pwmPins[] = {CFG_PINS_INSTRUMENT_PWM};
 constexpr uint8_t numPwmPins = sizeof(pwmPins) / sizeof(pwmPins[0]);
+static_assert(numPwmPins >= HardwareConfig::MAX_NUM_INSTRUMENTS,
+              "CFG_PINS_INSTRUMENT_PWM must provide one pin per configured instrument");
 
 // Define static member variables
 std::array<uint8_t, HardwareConfig::MAX_NUM_INSTRUMENTS> ESP32_SwPWM::m_activeNotes = {};
 uint8_t ESP32_SwPWM::m_numActiveNotes = 0;
-std::array<uint8_t, HardwareConfig::MAX_NUM_INSTRUMENTS> ESP32_SwPWM::m_modulationWheel = {};
-std::array<uint16_t, HardwareConfig::MAX_NUM_INSTRUMENTS> ESP32_SwPWM::m_notePeriod = {};
-std::array<uint16_t, HardwareConfig::MAX_NUM_INSTRUMENTS> ESP32_SwPWM::m_activePeriod =  {};
-std::array<uint16_t, HardwareConfig::MAX_NUM_INSTRUMENTS> ESP32_SwPWM::m_currentTick = {};
+std::array<uint8_t, Midi::NUM_CH> ESP32_SwPWM::m_modulationWheel = {};
+std::array<uint32_t, HardwareConfig::MAX_NUM_INSTRUMENTS> ESP32_SwPWM::m_notePeriodQ8 = {};
+std::array<uint32_t, HardwareConfig::MAX_NUM_INSTRUMENTS> ESP32_SwPWM::m_activePeriodQ8 = {};
+std::array<uint32_t, HardwareConfig::MAX_NUM_INSTRUMENTS> ESP32_SwPWM::m_phaseQ8 = {};
 std::bitset<HardwareConfig::MAX_NUM_INSTRUMENTS> ESP32_SwPWM::m_currentState = 0;
 std::array<uint16_t, HardwareConfig::MAX_NUM_INSTRUMENTS> ESP32_SwPWM::m_vibratoPhase = {};
 std::array<uint8_t,HardwareConfig::MAX_NUM_INSTRUMENTS> ESP32_SwPWM::m_vibratoDepth = {};
@@ -53,7 +61,8 @@ ESP32_SwPWM::ESP32_SwPWM() : InstrumentControllerBase()
 
 void ESP32_SwPWM::reset(uint8_t instrument)
 {
-    //Not Yet Implemented
+    if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS) return;
+    stopNote(instrument, 0, 0, 0);
 }
 
 void ESP32_SwPWM::resetAll()
@@ -63,6 +72,12 @@ void ESP32_SwPWM::resetAll()
 
 void ESP32_SwPWM::playNote(uint8_t instrument, uint8_t note, uint8_t velocity,  uint8_t channel)
 {
+    if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS || note > 127 || channel >= Midi::NUM_CH) return;
+
+    // Pitch bend uses floating point math, so it is done before interrupts are disabled
+    const uint32_t activePeriodQ8 = NoteTables::applyPitchBendToNoteQ8(
+        note, m_pitchBend[channel], CFG_TIMER_RESOLUTION_US, periodTransitionsPerCycle);
+
     InterruptLock lock;
 
     // Only increment counter if this instrument wasn't already playing a note
@@ -70,13 +85,10 @@ void ESP32_SwPWM::playNote(uint8_t instrument, uint8_t note, uint8_t velocity,  
     
     m_activeInstruments.set(instrument);
     m_activeNotes[instrument] = (MSB_BITMASK | note);
-    m_notePeriod[instrument] = NoteTables::NOTE_TICKS_DOUBLE[note];
-
-    #ifdef PWM_NOTES_DOUBLE
-        m_activePeriod[instrument] = NoteTables::applyPitchBendToNoteDouble(note, m_pitchBend[channel]);
-    #else
-        m_activePeriod[instrument] = NoteTables::applyPitchBendToNote(note, m_pitchBend[channel]);
-    #endif
+    m_notePeriodQ8[instrument] = NoteTables::applyPitchBendToNoteQ8(
+        note, Midi::CTRL_CENTER, CFG_TIMER_RESOLUTION_US, periodTransitionsPerCycle);
+    m_activePeriodQ8[instrument] = activePeriodQ8;
+    m_phaseQ8[instrument] = 0;
 
     m_noteStartTime[instrument] = millis(); // Record when note started for timeout tracking
 
@@ -93,6 +105,7 @@ void ESP32_SwPWM::playNote(uint8_t instrument, uint8_t note, uint8_t velocity,  
 
 void ESP32_SwPWM::stopNote(uint8_t instrument, uint8_t note, uint8_t velocity, uint8_t channel)
 {
+    if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS) return;
     InterruptLock lock;
 
     // Only decrement if there was actually an active note
@@ -103,9 +116,9 @@ void ESP32_SwPWM::stopNote(uint8_t instrument, uint8_t note, uint8_t velocity, u
     m_lastChannel[instrument] = NONE;
     m_noteStartTime[instrument] = 0;
     m_activeNotes[instrument] = 0;
-    m_notePeriod[instrument] = 0;
-    m_activePeriod[instrument] = 0;
-    m_currentTick[instrument] = 0;  // Reset tick counter to prevent residual state
+    m_notePeriodQ8[instrument] = 0;
+    m_activePeriodQ8[instrument] = 0;
+    m_phaseQ8[instrument] = 0;
     m_vibratoPhase[instrument] = 0;  // Reset vibrato phase to prevent carryover
     m_vibratoDepth[instrument] = 0;  // Reset vibrato depth to prevent carryover
     m_currentState.reset(instrument);  // Reset pin state bit
@@ -126,9 +139,9 @@ void ESP32_SwPWM::stopAll(){
     m_lastChannel.fill(NONE);
     m_noteStartTime.fill(0);
     m_activeNotes = {};
-    m_notePeriod = {};
-    m_activePeriod = {};
-    m_currentTick = {};
+    m_notePeriodQ8 = {};
+    m_activePeriodQ8 = {};
+    m_phaseQ8 = {};
     m_currentState.reset();
     m_vibratoPhase = {};
     m_vibratoDepth = {};
@@ -148,35 +161,33 @@ it's crucial that any computations here be kept to a minimum!
 */
 void ICACHE_RAM_ATTR ESP32_SwPWM::tick()
 {
+    // Early exit if no notes are active
+    if(m_numActiveNotes == 0) return;
+
     // Go through every Instrument
     for (int i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; i++) {
-        // Early exit if no notes are active - check inside loop like original
-        if(m_numActiveNotes == 0) return;
-        
         //If note active increase tick until period reset and toggle pin
-        if (m_activePeriod[i] > 0){
+        if (m_activePeriodQ8[i] > 0){
             // Apply vibrato if enabled (modulation wheel > 0)
-            uint16_t targetPeriod = m_activePeriod[i];
+            uint32_t targetPeriodQ8 = m_activePeriodQ8[i];
             
             #ifdef VIBRATO_ENABLED
             // Only apply vibrato if depth is non-zero AND the note period is valid
             if (m_vibratoDepth[i] > 0) {
                 // Optimized vibrato: update phase less frequently
-                if ((m_currentTick[i] & 0x07) == 0) {  // Bit mask check is faster than modulo
+                if (((m_phaseQ8[i] >> NoteTables::PERIOD_FRACTION_BITS) & 0x07) == 0) {
                     m_vibratoPhase[i] = NoteTables::updateVibratoPhase(m_vibratoPhase[i], m_vibratoRate[i]);
                 }
                 
                 // Calculate vibrato offset and apply to period
                 int16_t vibratoOffset = NoteTables::calculateVibratoOffset(m_vibratoPhase[i], m_vibratoDepth[i]);
-                targetPeriod = NoteTables::applyVibratoToPeriod(m_activePeriod[i], vibratoOffset);
+                targetPeriodQ8 =
+                    NoteTables::applyVibratoToPeriodQ8(m_activePeriodQ8[i], vibratoOffset);
             }
             #endif
             
-            if (m_currentTick[i] >= targetPeriod) {
+            if (NoteTables::advancePeriodQ8(targetPeriodQ8, m_phaseQ8[i])) {
                 togglePin(i);
-                m_currentTick[i] = 0;
-            } else {
-                m_currentTick[i]++;
             }
         }
     }
@@ -202,30 +213,31 @@ void ESP32_SwPWM::togglePin(uint8_t instrument)
 
 uint8_t ESP32_SwPWM::getNumActiveNotes(uint8_t instrument)
 {
+    if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS) return 0;
     return (m_activeNotes[instrument] != 0) ? 1 : 0;
 }
  
 bool ESP32_SwPWM::isNoteActive(uint8_t instrument, uint8_t note)
 {
-    //Mask lower 7bits and return true if the instument is playing the respective note.
-    return ((m_activeNotes[instrument] & (~ MSB_BITMASK)) == note);
+    if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS || note > 127) return false;
+    //The MSB flags an active note, so an idle instrument never matches
+    return m_activeNotes[instrument] == (MSB_BITMASK | note);
 }
 
 void ESP32_SwPWM::setPitchBend(uint8_t channel, uint16_t bend){
-    InterruptLock lock;
-
+    // The floating point math runs with interrupts enabled; only the period update is locked
     m_pitchBend[channel] = bend; 
     for (uint8_t i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; i++){
         if(m_lastChannel[i] == channel){
-            if(m_notePeriod[i] == 0) continue;
+            if(m_notePeriodQ8[i] == 0) continue;
             // Mask off the MSB flag bit to get the actual note value (0-127)
             uint8_t note = m_activeNotes[i] & (~MSB_BITMASK);
             
-            #ifdef PWM_NOTES_DOUBLE
-                m_activePeriod[i] = NoteTables::applyPitchBendToNoteDouble(note, bend);
-            #else
-                m_activePeriod[i] = NoteTables::applyPitchBendToNote(note, bend);
-            #endif
+            const uint32_t bentPeriodQ8 = NoteTables::applyPitchBendToNoteQ8(
+                note, bend, CFG_TIMER_RESOLUTION_US, periodTransitionsPerCycle);
+
+            InterruptLock lock;
+            m_activePeriodQ8[i] = bentPeriodQ8;
         }
     }
 }
@@ -246,7 +258,7 @@ void ESP32_SwPWM::setControlChange(uint8_t channel, uint8_t controller, uint8_t 
             m_modulationWheel[channel] = value;
             for (uint8_t i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; i++){
                 if(m_lastChannel[i] == channel){
-                    if(m_notePeriod[i] == 0) continue;
+                    if(m_notePeriodQ8[i] == 0) continue;
                     if(m_lastDistributor[i] == nullptr) continue;
                     m_vibratoDepth[i] = value;
                     m_vibratoRate[i] = value >> 3; // Higher modulation wheel = faster vibrato

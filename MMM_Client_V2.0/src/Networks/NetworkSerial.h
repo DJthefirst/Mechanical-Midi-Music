@@ -10,7 +10,7 @@
 
 #include "Arduino.h"
 #include "INetwork.h"
-#include <cstdint>
+#include "MidiStreamParser.h"
 
 class NetworkSerial : public INetwork{
 public:
@@ -21,7 +21,7 @@ public:
     std::optional<MidiMessage> readMessage() override;
 
 private:
-    bool startSerial();
+    MidiStreamParser m_parser;
 };
 
 #endif /* CFG_MMM_NETWORK_SERIAL */

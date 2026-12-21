@@ -7,6 +7,9 @@
 #include "Config.h"
 
 namespace NoteTables {
+    constexpr uint32_t PERIOD_FRACTION_BITS = 8;
+    constexpr uint32_t PERIOD_FRACTION_SCALE = uint32_t{1} << PERIOD_FRACTION_BITS;
+
     ////////////////////////////////////////////////////////////////////////////////////////////////////
     //Timer Constants
     ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -26,75 +29,33 @@ namespace NoteTables {
         8372.018090, 8869.844191, 9397.272573, 9956.063479, 10548.081821, 11175.303406, 11839.821527, 12543.853951 //C9 - G9
     };
 
-    // NOTE_PERIODS defined explicitly as a constexpr array (values in microseconds,
-    // clamped to uint16_t max for very low frequencies).
-    constexpr std::array<uint16_t, 128> NOTE_PERIODS = {
-        65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 64793, //C-1 - B-1
-        61156, 57724, 54484, 51426, 48540, 45815, 43244, 40817, 38526, 36364, 34323, 32396, //C-0 - B-0
-        30578, 28862, 27242, 25713, 24270, 22908, 21622, 20408, 19263, 18182, 17161, 16198, //C1 - B1
-        15289, 14431, 13621, 12856, 12135, 11454, 10811, 10204, 9631, 9091, 8581, 8099, //C2 - B2
-        7645, 7215, 6810, 6428, 6067, 5727, 5405, 5102, 4816, 4545, 4290, 4050, //C3 - B3
-        3822, 3608, 3405, 3214, 3034, 2863, 2703, 2551, 2408, 2273, 2145, 2025, //C4 - B4
-        1911, 1804, 1703, 1607, 1517, 1432, 1351, 1276, 1204, 1136, 1073, 1012, //C5 - B5
-        956, 902, 851, 804, 758, 716, 676, 638, 602, 568, 536, 506, //C6 - B6
-        478, 451, 426, 402, 379, 358, 338, 319, 301, 284, 268, 253, //C7 - B7
-        239, 225, 213, 201, 190, 179, 169, 159, 150, 142, 134, 127, //C8 - B8
-        119, 113, 106, 100, 95, 89, 84, 80 //C9 - G9
-    };
-
-    /*
-    * Number of microseconds in a timer-tick for setting timer resolution
-    * and calculating noteTicks.  Smaller values here will trigger interrupts more often,
-    * which might interfere with other processes but will result in more accurate frequency
-    * reproduction.
-    */
-    // constexpr int TIMER_RESOLUTION = 40; //40
-
-    // Create Note Arrays in terms of Ticks(Interrupt Intervals)
-    constexpr std::array<std::uint16_t,128> compute_divided_ticks(const int divisor)
-    {
-        std::array<std::uint16_t,128> noteDoubleTicks{};
-        for(int i=0;i<128;++i)
-            noteDoubleTicks[i] = NOTE_PERIODS[i]/divisor;
-        
-        return noteDoubleTicks;
-    }
-
-    constexpr auto NOTE_TICKS = compute_divided_ticks(CFG_TIMER_RESOLUTION_US);
-
-    // In some cases a pulse will only happen every-other tick (e.g. if the tick is
-    // toggling a pin on and off and pulses happen on rising signal) so to simplify
-    // the math multiply the RESOLUTION by 2 here.
-    constexpr auto NOTE_TICKS_DOUBLE = compute_divided_ticks(CFG_TIMER_RESOLUTION_US*2);
-    
-    // Apply pitch bend to frequency
-    constexpr float applyPitchBend(float baseFrequency, uint16_t pitchBend) {
+    inline float pitchBendMultiplier(uint16_t pitchBend) {
         // Pitch bend range: 0x0000 to 0x3FFF (center: 0x2000)
         // ±2 semitones range
         float bendSemitones = ((int16_t)pitchBend - 0x2000) * 2.0f / 0x2000;
-        return baseFrequency * std::pow(2.0f, bendSemitones / 12.0f);
+        return std::pow(2.0f, bendSemitones / 12.0f);
     }
 
-    constexpr uint32_t applyPitchBendToPeriod(uint32_t basePeriodTicks, uint16_t pitchBend) {
-        // Convert base period to frequency, apply pitch bend multiplier, then back to period
-        // Use floating point in constexpr for clarity; cast back to integer ticks
-        float baseFreq = 1000000.0f / static_cast<float>(basePeriodTicks * CFG_TIMER_RESOLUTION_US);
-        float bentFreq = applyPitchBend(baseFreq, pitchBend);
-        float bentPeriodMicros = 1000000.0f / bentFreq;
-        // Convert microsecond period to ticks using HardwareConfig::CFG_TIMER_RESOLUTION
-        uint32_t ticks = static_cast<uint32_t>(bentPeriodMicros / static_cast<float>(CFG_TIMER_RESOLUTION_US));
-        return ticks > 0 ? ticks : 1;
+    inline float applyPitchBend(float baseFrequency, uint16_t pitchBend) {
+        return baseFrequency * pitchBendMultiplier(pitchBend);
     }
 
-    // Returns adjusted period ticks given a base period in ticks and a pitch bend value
-    constexpr uint32_t applyPitchBendToNote(uint32_t baseNote, uint16_t pitchBend) {
-        uint32_t basePeriodTicks = NOTE_TICKS[baseNote];
-        return applyPitchBendToPeriod(basePeriodTicks, pitchBend);
+    inline uint32_t applyPitchBendToNoteQ8(uint8_t note, uint16_t pitchBend,
+                                           uint32_t resolutionUs = CFG_TIMER_RESOLUTION_US,
+                                           uint32_t transitionsPerCycle = 2) {
+        const double frequency = static_cast<double>(applyPitchBend(noteFrequency[note], pitchBend));
+        const double periodQ8 = 1000000.0 * PERIOD_FRACTION_SCALE /
+            (frequency * transitionsPerCycle * resolutionUs);
+        const uint32_t roundedPeriod = static_cast<uint32_t>(periodQ8 + 0.5);
+        return roundedPeriod > 0 ? roundedPeriod : 1;
     }
-        // Returns adjusted period ticks given a base period in ticks and a pitch bend value
-    constexpr uint32_t applyPitchBendToNoteDouble(uint32_t baseNote, uint16_t pitchBend) {
-        uint32_t basePeriodTicks = NOTE_TICKS_DOUBLE[baseNote];
-        return applyPitchBendToPeriod(basePeriodTicks, pitchBend);
+
+    inline bool advancePeriodQ8(uint32_t periodQ8, uint32_t& phaseQ8) {
+        if (periodQ8 == 0) return false;
+        phaseQ8 += PERIOD_FRACTION_SCALE;
+        if (phaseQ8 < periodQ8) return false;
+        phaseQ8 -= periodQ8;
+        return true;
     }
     
     // Note validation
@@ -147,22 +108,14 @@ namespace NoteTables {
         return vibratoOffset;
     }
     
-    // Apply vibrato to a period value
-    // activePeriod: base period in ticks
-    // vibratoOffset: offset value from calculateVibratoOffset
-    // Returns: adjusted period with vibrato applied, clamped to safe range
-    inline uint16_t applyVibratoToPeriod(uint16_t activePeriod, int16_t vibratoOffset) {
-        // Apply vibrato offset - use bit shift for division
-        int32_t periodAdjustment = ((int32_t)activePeriod * vibratoOffset) >> 10;  // >> 10 is divide by 1024
-        uint16_t targetPeriod = activePeriod - periodAdjustment;
-        
-        // Clamp period with single comparison when possible
-        if (targetPeriod < 10) {
-            targetPeriod = 10;
-        } else if (targetPeriod > 65000) {
-            targetPeriod = 65000;
-        }
-        
-        return targetPeriod;
+    inline uint32_t applyVibratoToPeriodQ8(uint32_t activePeriodQ8, int16_t vibratoOffset) {
+        const int64_t adjustment =
+            (static_cast<int64_t>(activePeriodQ8) * vibratoOffset) >> 10;
+        int64_t targetPeriod = static_cast<int64_t>(activePeriodQ8) - adjustment;
+        const int64_t minimumPeriod = 10 * PERIOD_FRACTION_SCALE;
+        const int64_t maximumPeriod = 65000 * PERIOD_FRACTION_SCALE;
+        if (targetPeriod < minimumPeriod) targetPeriod = minimumPeriod;
+        if (targetPeriod > maximumPeriod) targetPeriod = maximumPeriod;
+        return static_cast<uint32_t>(targetPeriod);
     }
 }

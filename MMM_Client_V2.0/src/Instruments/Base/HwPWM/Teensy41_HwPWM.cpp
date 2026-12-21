@@ -5,11 +5,12 @@
 #include "Instruments/InstrumentControllerBase.h"
 #include "Instruments/Components/NoteTable.h"
 #include "Arduino.h"
-#include <cmath>
 
 // Define constants for PWM configuration
 constexpr uint8_t pwmPins[] = {CFG_PINS_INSTRUMENT_PWM};
 constexpr uint8_t numPwmPins = sizeof(pwmPins) / sizeof(pwmPins[0]);
+static_assert(numPwmPins >= HardwareConfig::MAX_NUM_INSTRUMENTS,
+              "CFG_PINS_INSTRUMENT_PWM must provide one pin per configured instrument");
 
 // Static member definitions - properly scoped as class members
 std::array<uint8_t, HardwareConfig::MAX_NUM_INSTRUMENTS> Teensy41_HwPWM::m_activeNotes = {};
@@ -75,7 +76,8 @@ void Teensy41_HwPWM::stopChannel(uint8_t instrument)
 
 void Teensy41_HwPWM::reset(uint8_t instrument)
 {
-    //Not Yet Implemented
+    if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS) return;
+    stopNote(instrument, 0, 0, 0);
 }
 
 void Teensy41_HwPWM::resetAll()
@@ -86,7 +88,7 @@ void Teensy41_HwPWM::resetAll()
 void Teensy41_HwPWM::playNote(uint8_t instrument, uint8_t note, uint8_t velocity,  uint8_t channel)
 {
     // Early bounds checking for performance
-    if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS || note >= 128) return;
+    if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS || note >= 128 || channel >= Midi::NUM_CH) return;
 
     const double baseFreq = NoteTables::noteFrequency[note];
     
@@ -149,31 +151,29 @@ void Teensy41_HwPWM::stopAll(){
 
 uint8_t Teensy41_HwPWM::getNumActiveNotes(uint8_t instrument)
 {
+    if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS) return 0;
     return (m_activeNotes[instrument] != 0) ? 1 : 0;
 }
  
 bool Teensy41_HwPWM::isNoteActive(uint8_t instrument, uint8_t note)
 {
+    if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS || note > 127) return false;
     //Mask lower 7bits and return true if the instrument is playing the respective note.
     return ((m_activeNotes[instrument] & 0x7F) == note && m_activeNotes[instrument] != 0);
 }
 
 void Teensy41_HwPWM::setPitchBend(uint8_t channel, uint16_t bend){
-    m_pitchBend[channel] = bend; 
-    
-    for (uint8_t i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; i++){
-        if(m_lastChannel[i] == channel){
-            if(m_activeNotes[i] == 0) continue; // Skip if no active note
-            // Mask off the MSB flag bit to get the actual note value (0-127)
-            uint8_t note = m_activeNotes[i] & (~MSB_BITMASK);
+    if (m_pitchBend[channel] == bend) return;
+    m_pitchBend[channel] = bend;
 
-            m_noteFrequency[i] = NoteTables::noteFrequency[note];
+    const float multiplier = NoteTables::pitchBendMultiplier(bend);
+    for (uint8_t i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; i++) {
+        if (m_lastChannel[i] != channel || m_activeNotes[i] == 0) continue;
 
-            uint16_t newFrequency = NoteTables::applyPitchBend(m_noteFrequency[i], bend);
-            if (abs(m_activeFrequency[i] - newFrequency) > 0.75) {
-                m_activeFrequency[i] = newFrequency;
-                setFrequency(i, newFrequency);
-            }
+        const double newFrequency = static_cast<float>(m_noteFrequency[i]) * multiplier;
+        if (m_activeFrequency[i] != newFrequency) {
+            m_activeFrequency[i] = newFrequency;
+            setFrequency(i, newFrequency);
         }
     }
 }

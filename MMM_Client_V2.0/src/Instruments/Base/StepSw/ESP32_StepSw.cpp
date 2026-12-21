@@ -12,6 +12,10 @@ constexpr uint8_t pwmPins[] = {CFG_PINS_INSTRUMENT_PWM};
 constexpr uint8_t dirPins[] = {CFG_PINS_INSTRUMENT_DIR};
 constexpr uint8_t numPwmPins = sizeof(pwmPins) / sizeof(pwmPins[0]);
 constexpr uint8_t numDirPins = sizeof(dirPins) / sizeof(dirPins[0]);
+static_assert(numPwmPins >= HardwareConfig::MAX_NUM_INSTRUMENTS,
+              "CFG_PINS_INSTRUMENT_PWM must provide one step pin per configured instrument");
+static_assert(numDirPins >= HardwareConfig::MAX_NUM_INSTRUMENTS,
+              "CFG_PINS_INSTRUMENT_DIR must provide one direction pin per configured instrument");
 
 // Define static member variables
 std::array<uint16_t, HardwareConfig::MAX_NUM_INSTRUMENTS> ESP32_StepSw::m_headPosition = {};
@@ -46,19 +50,15 @@ it's crucial that any computations here be kept to a minimum!
 
 void ICACHE_RAM_ATTR ESP32_StepSw::tick()
 {
+    // Early exit if no notes are active
+    if(m_numActiveNotes == 0) return;
+
     // Go through every Instrument
     for (int i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; i++) {
-        if(m_numActiveNotes == 0)return;
-
-        //If note active increase tick until period reset and toggle pin
-        if (m_activePeriod[i] > 0){
-            if (m_currentTick[i] >= m_activePeriod[i]) {
+        if (m_activePeriodQ8[i] > 0){
+            if (NoteTables::advancePeriodQ8(m_activePeriodQ8[i], m_phaseQ8[i])) {
                 togglePin(i);
-
-                m_currentTick[i] = 0;
-                continue;
             }
-            m_currentTick[i]++;
         }
     }
 }
