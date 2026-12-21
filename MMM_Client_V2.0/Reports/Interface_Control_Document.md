@@ -933,7 +933,7 @@ A platform capability descriptor SHALL include:
 | Hardware waveform | LEDC: slot `i` uses channel `2*i`; 12-bit duty 2048; initialize at 1 kHz/off | `analogWriteFrequency`, 8-bit duty 128; initialize at 1 kHz/off |
 | Frequency range | Clamp to 10-20000 Hz | Clamp to 10-20000 Hz |
 | Frequency update | Reconfigure when cached difference >0.5 Hz | Set frequency on play; no analogous cached update |
-| Active pitch bend update | Float result converted to `uint16_t`, apply only if difference >0.75 Hz | Same integer truncation/update threshold |
+| Active pitch bend update | Apply only if difference >0.75 Hz; LEDC takes integer Hz | Compute one multiplier per changed channel bend and reuse it across that channel's active voices. Pass changed fractional Hz requests to `analogWriteFrequency`; actual output is limited by timer resolution |
 | Periodic timer | Old Arduino ESP32 timer API: timer 0, prescaler 80; clamps requests below 8 us | `IntervalTimer`; requested profile commonly 1 us |
 | Software edge | ISR-marked functions, `digitalWrite` | SwPWM uses `digitalWriteFast`; some step/multiphase paths use `digitalWrite` |
 | Shift output | Default bit-bang backend | Teensy fast bit-bang backend selected by current macro comparisons |

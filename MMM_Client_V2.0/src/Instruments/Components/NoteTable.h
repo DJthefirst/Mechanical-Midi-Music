@@ -29,12 +29,15 @@ namespace NoteTables {
         8372.018090, 8869.844191, 9397.272573, 9956.063479, 10548.081821, 11175.303406, 11839.821527, 12543.853951 //C9 - G9
     };
 
-    // Apply pitch bend to frequency
-    inline float applyPitchBend(float baseFrequency, uint16_t pitchBend) {
+    inline float pitchBendMultiplier(uint16_t pitchBend) {
         // Pitch bend range: 0x0000 to 0x3FFF (center: 0x2000)
         // ±2 semitones range
         float bendSemitones = ((int16_t)pitchBend - 0x2000) * 2.0f / 0x2000;
-        return baseFrequency * std::pow(2.0f, bendSemitones / 12.0f);
+        return std::pow(2.0f, bendSemitones / 12.0f);
+    }
+
+    inline float applyPitchBend(float baseFrequency, uint16_t pitchBend) {
+        return baseFrequency * pitchBendMultiplier(pitchBend);
     }
 
     inline uint32_t applyPitchBendToNoteQ8(uint8_t note, uint16_t pitchBend,
