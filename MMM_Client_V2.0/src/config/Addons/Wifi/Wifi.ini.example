@@ -4,10 +4,10 @@
 
 [WifiUdp]
 build_flags =
-    -D CFG_MMM_NETWORK_UDP_WIFI_SSID="\"your-ssid\""
-    -D CFG_MMM_NETWORK_UDP_WIFI_PASSWORD="\"your-wifi-password\""
+    -D CFG_MMM_NETWORK_UDP_WIFI_SSID="your-ssid"
+    -D CFG_MMM_NETWORK_UDP_WIFI_PASSWORD="your-wifi-password"
 
 [WifiUdpPortal]
 build_flags =
     -D CFG_MMM_NETWORK_UDP_WIFI_PORTAL
-    -D CFG_MMM_NETWORK_UDP_PORTAL_PASSWORD="\"your-setup-password\""
+    -D CFG_MMM_NETWORK_UDP_PORTAL_PASSWORD="your-setup-password"
