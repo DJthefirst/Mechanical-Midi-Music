@@ -16,11 +16,6 @@ PneumaticValvesSw::PneumaticValvesSw() : SwPWM()
     delay(500); // Wait a half second for safety
 }
 
-void PneumaticValvesSw::periodic() {
-    SwPWM::periodic();
-    updateLEDs();
-}
-
 void PneumaticValvesSw::playNote(uint8_t instrument, uint8_t note, uint8_t velocity,  uint8_t channel)
 {
     SwPWM::playNote(instrument, note, velocity, channel);

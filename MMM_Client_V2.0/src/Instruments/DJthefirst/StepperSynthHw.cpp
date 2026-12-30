@@ -24,11 +24,6 @@ StepperSynthHw::StepperSynthHw() : HwPWM()
     delay(500); // Wait a half second for safety
 }
 
-void StepperSynthHw::periodic() {
-    HwPWM::periodic();
-    updateLEDs();
-}
-
 void StepperSynthHw::playNote(uint8_t instrument, uint8_t note, uint8_t velocity,  uint8_t channel)
 {
     m_shiftReg->setOutputEnabled(instrument, true);

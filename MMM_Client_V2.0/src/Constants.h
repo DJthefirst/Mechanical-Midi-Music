@@ -105,6 +105,7 @@ namespace SysEx {
     constexpr uint8_t DiscoverDevices = 0x02;
     constexpr uint8_t Message = 0x03;
     constexpr uint8_t DeviceChanged = 0x04;
+    constexpr uint8_t Error = 0x0E;
 
     // Command(Reserved)
 
@@ -145,8 +146,6 @@ namespace SysEx {
     constexpr uint8_t ExtraLED = 0x61;
     constexpr uint8_t ExtraSD = 0x62;
     constexpr uint8_t ExtraPlayback = 0x63;
-
-    constexpr uint8_t Error = 0x7F;
 }
 
 namespace SysExError {

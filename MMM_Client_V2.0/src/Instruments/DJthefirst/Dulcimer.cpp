@@ -35,7 +35,6 @@ Dulcimer::Dulcimer()
 
 void Dulcimer::periodic() {
     checkSolenoidTimeouts();
-    updateLEDs();
 }
 
 void Dulcimer::checkSolenoidTimeouts() {

@@ -85,19 +85,20 @@ REQUIRED:
 
 ### 2.2 Current startup and loop ordering
 
-Source: [application entry point](../src/main.cpp).
+Sources: [application entry point](../src/main.cpp), [optional extras lifecycle](../src/Extras/Extras.cpp).
 
 1. Instantiate `InstrumentController<INSTRUMENT_TYPE>`. Its concrete constructor initializes hardware and may start a timer; many constructors delay 500 ms, and derived constructors may add another 500 ms.
 2. Set runtime device instrument-type metadata from the controller.
 3. Instantiate the distributor manager and both message handlers.
 4. Create the configured network adapters and router; attach change callbacks.
 5. Begin all networks, then delay 100 ms.
-6. If enabled, load runtime configuration from local storage.
-7. Reset all instruments.
-8. Send `DeviceReady` from the runtime device ID to server address `0x3FFF` on every configured network.
-9. Each loop polls each network for at most one returned message, then calls the controller's `periodic()`.
+6. In `Extras::init()`, load runtime configuration from local storage if enabled.
+7. Reset all instruments, even when no extras are enabled.
+8. If enabled, register and initialize the SD MIDI player before returning from `Extras::init()`.
+9. Send `DeviceReady` from the runtime device ID to server address `0x3FFF` on every configured network.
+10. Each loop polls each network for at most one returned message, calls the controller's `periodic()` for timeout handling, then runs `Extras::periodic()` for enabled SD playback and LED refresh.
 
-There is no default active distributor in the startup code. Without restored or host-created distributors, ordinary Note On/Off messages do not reach an instrument. Direct SysEx control does not require a distributor.
+No distributors are active by default. To opt in, define `CFG_STARTUP_DISTRIBUTORS` at the end of the `instrument_cfg` section as shown in the [Example instrument profile](../src/config/Example/Example.ini), and disable `CFG_EXTRA_LOCAL_STORAGE`. When local storage is enabled, saved configuration takes precedence and startup defaults are not applied. Without startup, restored, or host-created distributors, ordinary Note On/Off messages do not reach an instrument. Direct SysEx control does not require a distributor.
 
 ### 2.3 Replacement lifecycle
 
@@ -170,7 +171,7 @@ The [workflow file](../.github/workflows/platformio-matrix.yml) describes native
 | `CFG_LIMITS_POS_MIN/MAX` | Defaults 0/150; stepping code uses limits even without component flag | Motion profile |
 | `CFG_EXTRA_LOCAL_STORAGE` | Restore and persistence hooks | Optional persistence service |
 | `CFG_EXTRA_ADDRESSABLE_LEDS`, `CFG_NUM_LEDS`, `CFG_PIN_LED_DATA`, `CFG_BRIGHTNESS`, `CFG_LED_TYPE`, `CFG_COLOR_ORDER` | FastLED configuration | LED add-on and wiring |
-| `CFG_UPDATES_PER_SECOND` | Present in INIs, not enforced by current LED implementation | Explicit add-on refresh limit |
+| `CFG_UPDATES_PER_SECOND` | Limits addressable LED refreshes | Explicit add-on refresh limit |
 
 CURRENT assertions require positive counts, product <= 32, positive timer resolution and an ordered 0-127 note range. Several drivers additionally check PWM/direction pin and register capacity. These checks do not establish pin validity, electrical safety, peripheral independence or timing accuracy.
 
@@ -556,10 +557,10 @@ Shared-bus broadcast discovery has no collision-avoidance or response backoff. U
 
 ### 6.3 Source-baseline error packets and omission behavior
 
-This subsection documents the **source-baseline profile only**. The owner command map reserves `7F` for Extend; it does not assign a standalone Error command. Do not use the two meanings interchangeably.
+The V2 firmware uses `0E` for standalone Error replies. The owner command map reserves `7F` for Extend.
 
 ```text
-F0 7D device_H device_L requester_H requester_L 7F FAILED_CMD ERROR_CODE F7
+F0 7D device_H device_L requester_H requester_L 0E FAILED_CMD ERROR_CODE F7
 ```
 
 | Error code | Meaning |
@@ -568,7 +569,7 @@ F0 7D device_H device_L requester_H requester_L 7F FAILED_CMD ERROR_CODE F7
 | `02` | Invalid distributor-command payload length |
 | `03` | Invalid distributor ID/capacity |
 
-CURRENT explicit unsupported responses exist for aggregate commands `20` and `32`. Unknown commands, including reserved extras, are generally ignored without a reply. Several device/instrument setters silently ignore short or invalid payloads; `52` returns zero even for an invalid instrument query. Do not assume every invalid request returns `7F`.
+CURRENT explicit unsupported responses exist for aggregate commands `20` and `32`. Unknown commands, including reserved extras, are generally ignored without a reply. Several device/instrument setters silently ignore short or invalid payloads; `52` returns zero even for an invalid instrument query. Do not assume every invalid request returns `0E`.
 
 **WIRE-05:** Preserve valid legacy behavior. New management extensions SHALL provide explicit errors and correlation in a separately versioned/negotiated schema; do not insert extra fields into legacy replies.
 
@@ -579,7 +580,8 @@ CURRENT explicit unsupported responses exist for aggregate commands `20` and `32
 | Range / CMD | Owner allocation |
 | --- | --- |
 | `00`-`04` | Device Ready; Reset Device Configuration; Discover Devices (Ping); Message (Strings); Device Changed (client -> server notify) |
-| `05`-`0E` | Reserved |
+| `05`-`0D` | Reserved |
+| `0E` | Error (standalone reply) |
 | `0F` | Extend (system group) |
 | `10`-`1E` | Reserved |
 | `1F` | Extend (reserved group) |
@@ -620,7 +622,7 @@ CURRENT explicit unsupported responses exist for aggregate commands `20` and `32
 
 Custom value widths refer to payload bytes after the top-level command; values remain 7-bit safe. Numerical interpretation, get/set convention and meaning require a product-specific contract. They are not automatically implemented LED commands. `7D` in the command position is distinct from `7D` in the envelope ID position.
 
-**OWNER-02:** Select the peer's protocol profile explicitly in provisioning/host configuration until a separately specified capability handshake exists. Do not infer a profile from `7F` payload length or mix it during a session. The existing firmware emits source-baseline `7F` errors; an owner-profile implementation reserves it for future extension. Owner-profile SD/player responses instead carry a status within `62`/`63`, as specified below.
+**OWNER-02:** Select the peer's protocol profile explicitly in provisioning/host configuration until a separately specified capability handshake exists. Do not mix profiles during a session. Owner-profile SD/player responses carry a status within `62`/`63`, as specified below.
 
 The source calls `62` `ExtraSdPlayback` and has no `63` handler. The owner map separates SD (`62`) and Playback (`63`). New implementations SHALL use that separation. The wording "Set Sub Device Mode" for `50` and the extension payloads are not defined by the supplied map; the known `resetAll()` operation remains documented, and no additional mode payload is invented.
 
@@ -747,13 +749,13 @@ Methods: StraightThrough=0, RoundRobin=1, RoundRobinBalance=2, Ascending=3, Desc
 | `61` | ExtraLED | No handler | Ignored; no runtime LED configuration protocol |
 | `62` | ExtraSdPlayback | No handler | Ignored; no active SD player |
 | `63` | Playback (owner allocation) | No handler in reviewed source | Replacement MidiPlayer contract in section 11.3 |
-| `7F` | Error | Reply command | No active inbound handler |
+| `0E` | Error | Reply command | No active inbound handler |
 
 Instrument slots must be less than `CFG_NUM_INSTRUMENTS * CFG_NUM_SUBINSTRUMENTS`; channel 0-15, note/velocity 0-127. These direct commands bypass channel masks, distributor range/mute and ownership assignment. Current direct play does not reliably establish channel/owner tracking for later pitch bend or distributed Note Off.
 
 ### 7.6 Golden wire examples
 
-All values are hexadecimal. Device wire pair `00 18`, requester/server wire pair `7F 7F` (owner notation `0x7F7F`, internal value `0x3FFF`). The `7F` Error example is source-baseline only.
+All values are hexadecimal. Device wire pair `00 18`, requester/server wire pair `7F 7F` (owner notation `0x7F7F`, internal value `0x3FFF`).
 
 ```text
 Broadcast discover:
@@ -786,7 +788,7 @@ F0 7D 7F 7F 00 18 55 00 00 45 00 F7
 Request unsupported aggregate distributor transfer:
 F0 7D 7F 7F 00 18 32 F7
 # Error reply:
-F0 7D 00 18 7F 7F 7F 32 01 F7
+F0 7D 00 18 7F 7F 0E 32 01 F7
 
 Device changed notification:
 F0 7D 00 18 7F 7F 04 F7
@@ -1041,7 +1043,7 @@ Sources: [bank interface](../src/Instruments/Components/ShiftRegister/IShiftRegi
 
 Sources: [LED state](../src/Extras/AddrLED.h), [LED implementation](../src/Extras/AddrLED.cpp).
 
-CURRENT: FastLED singleton, compile-time strip type/count/order/data pin/brightness. Writes are buffered and marked dirty; `update()` calls `FastLED.show()` once when dirty. No configured updates-per-second scheduling is enforced.
+CURRENT: FastLED singleton, compile-time strip type/count/order/data pin/brightness. Writes are buffered and marked dirty. `Extras::periodic()` calls `AddrLED::periodic()` after instrument timeout handling; it flushes dirty frames after the 2 ms settle window and at the configured refresh limit.
 
 Color behavior:
 
@@ -1433,7 +1435,7 @@ These are functional interoperability/design findings, not a claim of completed 
 | Effects arrays | Modulation-wheel storage sized by slot count but indexed by MIDI channel | Channel state sized to 16 independently of slot count |
 | LED integration | Refresh macro unused; some products omit setup/flush/event hooks | Common observer lifecycle and bounded refresh |
 | Storage | Restore writes; invalid records compact topology; errors often hidden | Read-only restore, explicit integrity failures, atomic snapshots |
-| Owner command map | Source `7F` Error conflicts with owner `7F` Extend; source `62` label conflates SD/playback | Explicit peer profile; separate SD `62` and MidiPlayer `63`, with status in add-on replies |
+| Owner command map | Source `62` label conflates SD/playback | Explicit peer profile; separate SD `62` and MidiPlayer `63`, with status in add-on replies |
 | C++ platform scope | Existing enums/fallbacks mention Uno/Mega without complete maintained support | C++17 edition for capable MCUs; separate legacy-controller edition and capacity contracts |
 | Documentation | Existing reports describe earlier source states and some stale capabilities | This ICD's tables take precedence for this reviewed baseline |
 

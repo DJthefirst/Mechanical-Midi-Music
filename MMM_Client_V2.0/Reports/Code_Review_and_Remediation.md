@@ -43,7 +43,7 @@ The serial parser now handles:
 - Complete SysEx packets including `0xF7`.
 - Oversized SysEx packets by discarding through the terminator.
 
-SysEx error packets use command `0x7F` and a two-byte payload containing the failed command and error code:
+SysEx error packets use command `0x0E` and a two-byte payload containing the failed command and error code:
 
 | Error | Value |
 | --- | --- |

@@ -45,7 +45,7 @@ class AddrLED{
         //Setup LEDs
         void setup();
         //Update LEDs
-        void update();
+        void periodic();
         //Generate LED color
         CHSV getColor(uint8_t id, uint8_t channel, uint8_t note, uint8_t velocity);
         //Set LED on by id

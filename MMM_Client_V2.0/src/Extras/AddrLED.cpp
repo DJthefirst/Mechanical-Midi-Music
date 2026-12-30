@@ -9,7 +9,7 @@ void AddrLED::setup(){
 }
 
 //Update LEDs
-void AddrLED::update(){
+void AddrLED::periodic(){
     if(!m_updateLEDs) return;
 
     const uint32_t now = millis();

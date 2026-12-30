@@ -45,7 +45,7 @@ static std::optional<MidiMessage> command(SdMidiPlayer& player, std::initializer
 }
 static void assertError(const std::optional<MidiMessage>& response, uint8_t error) {
     TEST_ASSERT_TRUE(response.has_value());
-    TEST_ASSERT_EQUAL_UINT8(SysEx::Error, response->sysExCommand());
+    TEST_ASSERT_EQUAL_HEX8(0x0E, response->sysExCommand());
     TEST_ASSERT_EQUAL_UINT8(error, response->sysExCmdPayload()[1]);
 }
 

@@ -13,6 +13,25 @@
 // Private constructor
 DistributorManager::DistributorManager(std::shared_ptr<InstrumentControllerBase> instrumentController)
     : m_ptrInstrumentController(instrumentController) {
+    
+// Initialize startup distributors if configured and local storage is not used.
+#if defined(CFG_STARTUP_DISTRIBUTORS) && !defined(CFG_EXTRA_LOCAL_STORAGE)
+    constexpr struct {
+        uint16_t channels;
+        uint32_t instruments;
+        DistributionMethod method;
+    } defaults[] = {CFG_STARTUP_DISTRIBUTORS};
+    static_assert(sizeof(defaults) / sizeof(defaults[0]) <= MAX_DISTRIBUTORS,
+                  "Too many startup distributors");
+
+    for (const auto& config : defaults) {
+        auto distributor = std::make_unique<Distributor>(m_ptrInstrumentController);
+        distributor->setChannels(config.channels);
+        distributor->setInstruments(config.instruments);
+        distributor->setDistributionMethod(config.method);
+        m_distributors.push_back(std::move(distributor));
+    }
+#endif
 }
 
 // Singleton instance getter

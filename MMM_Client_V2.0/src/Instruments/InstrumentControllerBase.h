@@ -101,7 +101,6 @@ protected:
     // LED Helper Functions (can be overridden by derived classes for custom behavior)
     // These provide default implementations that work for most instruments
     virtual void setupLEDs();
-    virtual void updateLEDs();
     virtual void setInstrumentLedOn(uint8_t instrument, uint8_t channel, uint8_t note, uint8_t velocity);
     virtual void setInstrumentLedOff(uint8_t instrument);
     virtual void resetLEDs();

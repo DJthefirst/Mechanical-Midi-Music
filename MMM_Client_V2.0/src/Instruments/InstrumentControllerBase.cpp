@@ -36,13 +36,11 @@ void InstrumentControllerBase::checkInstrumentTimeouts(){
 #ifdef CFG_EXTRA_ADDRESSABLE_LEDS
 #include "Extras/AddrLED.h"
 
-void InstrumentControllerBase::updateLEDs(){ AddrLED::get().update(); }
 void InstrumentControllerBase::setupLEDs(){ AddrLED::get().setup(); }
 void InstrumentControllerBase::resetLEDs(){ AddrLED::get().reset(); }
 #else
 
 void InstrumentControllerBase::setupLEDs() {}
-void InstrumentControllerBase::updateLEDs() {}
 void InstrumentControllerBase::resetLEDs() {}
 #endif
 

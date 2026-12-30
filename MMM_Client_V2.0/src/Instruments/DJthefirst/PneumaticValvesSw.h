@@ -20,7 +20,6 @@ private:
 
 public: 
     PneumaticValvesSw();
-    void periodic() override;
     void reset(uint8_t instrument) override;
     void resetAll() override;
     void playNote(uint8_t instrument, uint8_t note, uint8_t velocity, uint8_t channel) override;
