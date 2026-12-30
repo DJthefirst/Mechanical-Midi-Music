@@ -127,6 +127,7 @@ Sources: [PlatformIO entry point](../platformio.ini), [configuration processing]
 * Board sections are `teensy41` and `esp32dev`; both use Arduino.
 * `extra_configs` imports `DJthefirst`, `Example` and `User` INI files.
 * There are 26 named product/board environments, plus `selected` and `native_tests`.
+* `native_tests` compiles the SD player and SD card utility separately against the host test stubs rather than including their implementation files from the tests.
 * Product configuration supplies C++17, device and instrument macros, selected networks, component flags, extras, dependencies and monitor speed.
 * Board variants append pin maps and timer resolution, sometimes also instrument count.
 * `CFG_INSTRUMENT_TYPE_VALUE` identifies the header included by the application. That header supplies `INSTRUMENT_TYPE`, often through an MCU dispatcher/alias.

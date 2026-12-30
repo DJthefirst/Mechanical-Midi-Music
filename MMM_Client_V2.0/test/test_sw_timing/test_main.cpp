@@ -1,4 +1,3 @@
-#define ARDUINO_TEENSY41
 #define CFG_TIMER_RESOLUTION_US 1
 
 #include <unity.h>

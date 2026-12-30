@@ -1,6 +1,4 @@
-#define ARDUINO_TEENSY41
 #include <unity.h>
-#include "Utility/SdCard/Teensy41SdCardUtility.cpp"
 #include "Extras/LocalStorage/Teensy41SDLocalStorage.cpp"
 
 using Storage = Teensy41SDLocalStorage;

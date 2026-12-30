@@ -1,9 +1,7 @@
-#define ARDUINO_TEENSY41
-#define CFG_EXTRA_SD_MIDI_PLAYER
-#define CFG_SD_MIDI_DELAY_SECONDS 2
 #include <unity.h>
-#include "Utility/SdCard/Teensy41SdCardUtility.cpp"
-#include "Extras/SdMidiPlayer.cpp"
+#include "Device.h"
+#include "Extras/SdMidiPlayer.h"
+#include "Utility/BitManipulation.h"
 
 static std::vector<MidiMessage> dispatched;
 static std::vector<uint16_t> errors;
