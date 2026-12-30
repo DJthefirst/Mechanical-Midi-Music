@@ -561,14 +561,22 @@ Shared-bus broadcast discovery has no collision-avoidance or response backoff. U
 The V2 firmware uses `0E` for standalone Error replies. The owner command map reserves `7F` for Extend.
 
 ```text
-F0 7D device_H device_L requester_H requester_L 0E FAILED_CMD ERROR_CODE F7
+F0 7D device_H device_L requester_H requester_L 0E REQUEST_MSG_ID ERROR_CATEGORY ERROR_CODE F7
 ```
 
-| Error code | Meaning |
-| --- | --- |
-| `01` | Explicitly unsupported command |
-| `02` | Invalid distributor-command payload length |
-| `03` | Invalid distributor ID/capacity |
+After `0E`, the payload starts with the original request's top-level message ID (not its subcommand), followed by the 16-bit error constant sent high byte first. Unsolicited playback errors use the `ExtraPlayback` message ID (`63`) and are sent to the server. General errors (`00`–`3E`) have category `00`; specialized errors (`40`–`7E`) use the category encoded in the constant. Values `3F` and `7F` are reserved for expansion and are not emitted as error codes. For example, invalid payload is `00 02`, invalid distributor is `30 40`, invalid song index is `63 40`, and `NoSong` is `63 42`.
+
+| Error category | Error code | Meaning |
+| --- | --- | --- |
+| `00` (general) | `01` | Explicitly unsupported command |
+| `00` (general) | `02` | Invalid payload |
+| `30` (distributor commands `30`–`4E`) | `40` | Invalid distributor ID/capacity |
+| ExtraPlayback (`63`) | `40` | Invalid song index |
+| ExtraPlayback (`63`) | `41` | SD card unavailable |
+| ExtraPlayback (`63`) | `42` | No song |
+| ExtraPlayback (`63`) | `43` | Invalid MIDI file |
+| ExtraPlayback (`63`) | `44` | I/O error |
+| ExtraPlayback (`63`) | `45` | Capacity exceeded |
 
 CURRENT explicit unsupported responses exist for aggregate commands `20` and `32`. Unknown commands, including reserved extras, are generally ignored without a reply. Several device/instrument setters silently ignore short or invalid payloads; `52` returns zero even for an invalid instrument query. Do not assume every invalid request returns `0E`.
 
@@ -789,7 +797,7 @@ F0 7D 7F 7F 00 18 55 00 00 45 00 F7
 Request unsupported aggregate distributor transfer:
 F0 7D 7F 7F 00 18 32 F7
 # Error reply:
-F0 7D 00 18 7F 7F 0E 32 01 F7
+F0 7D 00 18 7F 7F 0E 32 00 01 F7
 
 Device changed notification:
 F0 7D 00 18 7F 7F 04 F7

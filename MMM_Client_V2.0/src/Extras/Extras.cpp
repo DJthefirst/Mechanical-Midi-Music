@@ -14,6 +14,7 @@
 #include "SdMidiPlayer.h"
 #include "Device.h"
 #include "MsgHandling/MidiMsgHandler.h"
+#include "MsgHandling/SysExError.h"
 #include "MsgHandling/SysExMsgHandler.h"
 #include "Networks/NetworkManager.h"
 #include <memory>
@@ -55,10 +56,11 @@ void Extras::init([[maybe_unused]] DistributorManager& distributorManager,
         []() { playbackController->stopAll(); },
         
         // Callback for playback errors.
-        [](uint8_t error) {
-            const uint8_t payload[] = {SysEx::ExtraPlayback, error};
-            if (playbackNetwork) playbackNetwork->sendMessage(MidiMessage(
-                Device::GetDeviceID(), SysEx::Server, SysEx::Error, payload, sizeof(payload)));
+        [](uint16_t error) {
+            if (playbackNetwork) {
+                playbackNetwork->sendMessage(SysExError::makeMessage(Device::GetDeviceID(), SysEx::Server,
+                    SysEx::ExtraPlayback, error));
+            }
         }, millis);
 
     sysExHandler.setSdMidiPlayer(*sdMidiPlayer);

@@ -6,7 +6,7 @@
 #include "Extras/SdMidiPlayer.cpp"
 
 static std::vector<MidiMessage> dispatched;
-static std::vector<uint8_t> errors;
+static std::vector<uint16_t> errors;
 static uint32_t stops;
 static SdMidiPlayer* activePlayer;
 static bool stopFromFile;
@@ -19,7 +19,7 @@ static void dispatch(const MidiMessage& message) {
     }
 }
 static void stopOutputs() { ++stops; }
-static void report(uint8_t error) { errors.push_back(error); }
+static void report(uint16_t error) { errors.push_back(error); }
 static uint32_t clockMs() { return TestSd::clock; }
 
 static std::vector<uint8_t> midi(std::initializer_list<std::vector<uint8_t>> tracks) {
@@ -43,10 +43,15 @@ static std::optional<MidiMessage> command(SdMidiPlayer& player, std::initializer
     return player.processCommand(MidiMessage(123, 42, SysEx::ExtraPlayback,
         data.data(), static_cast<uint8_t>(data.size())), now);
 }
-static void assertError(const std::optional<MidiMessage>& response, uint8_t error) {
+static void assertError(const std::optional<MidiMessage>& response, uint16_t error) {
     TEST_ASSERT_TRUE(response.has_value());
     TEST_ASSERT_EQUAL_HEX8(0x0E, response->sysExCommand());
-    TEST_ASSERT_EQUAL_UINT8(error, response->sysExCmdPayload()[1]);
+    TEST_ASSERT_EQUAL_UINT16(42, response->SourceID());
+    TEST_ASSERT_EQUAL_UINT16(123, response->DestinationID());
+    TEST_ASSERT_EQUAL_UINT8(3, response->sysExPayloadLength());
+    TEST_ASSERT_EQUAL_HEX8(0x63, response->sysExCmdPayload()[0]);
+    TEST_ASSERT_EQUAL_HEX8(error >> 8, response->sysExCmdPayload()[1]);
+    TEST_ASSERT_EQUAL_HEX8(static_cast<uint8_t>(error), response->sysExCmdPayload()[2]);
 }
 
 void setUp() {
@@ -81,13 +86,13 @@ void test_catalog_queries_and_protocol_limits() {
     TEST_ASSERT_EQUAL_UINT8(1, command(player, {MidiPlayerSubCmd::Loop})->sysExCmdPayload()[1]);
     TEST_ASSERT_EQUAL_UINT8(0, command(player, {MidiPlayerSubCmd::Repeat})->sysExCmdPayload()[1]);
     command(player, {MidiPlayerSubCmd::Play});
-    assertError(command(player, {MidiPlayerSubCmd::PlaySongAt,0x7F,0x7F}), SysExError::InvalidSongIndex);
+    assertError(command(player, {MidiPlayerSubCmd::PlaySongAt,0x7F,0x7F}), 0x6340);
     TEST_ASSERT_EQUAL(SdMidiPlayer::State::Playing, player.state());
     assertError(command(player, {MidiPlayerSubCmd::AutoPlay,2}), SysExError::InvalidPayload);
     assertError(command(player, {MidiPlayerSubCmd::Navigate,0,0}), SysExError::InvalidPayload);
     assertError(command(player, {MidiPlayerSubCmd::Play,0x80}), SysExError::InvalidPayload);
     assertError(command(player, {0x06}), SysExError::UnsupportedCommand);
-    assertError(command(player, {}), SysExError::InvalidPayload);
+    assertError(command(player, {}), 0x0002);
 }
 
 void test_tempo_merge_fractional_time_and_eot_duration() {
@@ -218,9 +223,10 @@ void test_malformed_io_capacity_and_empty_catalog_errors() {
     assertError(command(player, {MidiPlayerSubCmd::Play}), SysExError::InvalidMidiFile);
     TEST_ASSERT_EQUAL(SdMidiPlayer::State::Stopped, player.state());
     TEST_ASSERT_FALSE(errors.empty());
+    TEST_ASSERT_EQUAL_HEX16(0x6343, errors.back());
     TestSd::files.clear();
     TEST_ASSERT_TRUE(player.begin());
-    assertError(command(player, {MidiPlayerSubCmd::Play}), SysExError::NoSong);
+    assertError(command(player, {MidiPlayerSubCmd::Play}), 0x6342);
     TestSd::directories.clear();
     TEST_ASSERT_FALSE(player.begin());
     TestSd::directories.insert("/midi");
@@ -237,7 +243,7 @@ void test_malformed_io_capacity_and_empty_catalog_errors() {
     command(player, {MidiPlayerSubCmd::Play});
     TestSd::readFails = true;
     player.update(500);
-    TEST_ASSERT_EQUAL_UINT8(SysExError::IoError, player.lastError());
+    TEST_ASSERT_EQUAL_UINT16(SysExError::IoError, player.lastError());
     TEST_ASSERT_EQUAL(SdMidiPlayer::State::Stopped, player.state());
 }
 
@@ -249,7 +255,7 @@ void test_playlist_and_update_budget_are_bounded() {
     }
     SdMidiPlayer player(dispatch, stopOutputs, report);
     TEST_ASSERT_FALSE(player.begin());
-    TEST_ASSERT_EQUAL_UINT8(SysExError::CapacityExceeded, player.lastError());
+    TEST_ASSERT_EQUAL_UINT16(SysExError::CapacityExceeded, player.lastError());
     TestSd::files.clear();
     std::vector<uint8_t> track;
     for (int i = 0; i < 300; ++i) track.insert(track.end(), {0,0xC0,1});
@@ -301,7 +307,7 @@ void test_exact_duration_and_filename_limits() {
     TestSd::files.clear();
     addSong((std::string(116, 'a') + ".mid").c_str(), bytes);
     TEST_ASSERT_FALSE(player.begin());
-    TEST_ASSERT_EQUAL_UINT8(SysExError::CapacityExceeded, player.lastError());
+    TEST_ASSERT_EQUAL_UINT16(SysExError::CapacityExceeded, player.lastError());
     TestSd::files.clear();
     addSong("too-long.mid", midi({{0xFF,0xFF,0xFF,0x7F,0xFF,0x2F,0}}));
     TEST_ASSERT_TRUE(player.begin());

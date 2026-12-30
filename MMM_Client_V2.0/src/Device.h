@@ -91,7 +91,6 @@ namespace Device{
             return false;
         }
 
-        // Runtime mutable fields
         ID = (static_cast<uint16_t>(data[0] & 0x7F) << 7) |
             static_cast<uint16_t>(data[1] & 0x7F);
 

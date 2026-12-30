@@ -19,7 +19,7 @@ public:
     static constexpr uint16_t EventsPerUpdate = 128;
     using Dispatch = void (*)(const MidiMessage&);
     using StopOutputs = void (*)();
-    using ReportError = void (*)(uint8_t);
+    using ReportError = void (*)(uint16_t);
     using Clock = uint32_t (*)();
 
     SdMidiPlayer(Dispatch dispatch, StopOutputs stopOutputs, ReportError reportError, Clock clock = nullptr);
@@ -31,7 +31,7 @@ public:
     uint16_t songCount() const { return static_cast<uint16_t>(m_songs.size()); }
     uint32_t durationMs() const { return static_cast<uint32_t>(m_durationUs / 1000); }
     uint32_t positionMs() const { return static_cast<uint32_t>(m_positionUs / 1000); }
-    uint8_t lastError() const { return m_error; }
+    uint16_t lastError() const { return m_error; }
 
 private:
     using Reader = Utility::MidiFileReaderUtility;
@@ -39,7 +39,7 @@ private:
         Reader::Event event{};
         bool valid = false;
     };
-    bool fail(uint8_t error);
+    bool fail(uint16_t error);
     bool readerFailure();
     bool select(uint16_t index);
     bool rewind();
@@ -54,7 +54,7 @@ private:
     uint32_t afterPreparation(uint32_t nowMs, uint32_t started) const;
     void stop(State state);
     void complete(uint32_t nowMs);
-    MidiMessage errorResponse(const MidiMessage& request, uint8_t error) const;
+    MidiMessage errorResponse(const MidiMessage& request, uint16_t error) const;
 
     Utility::Teensy41SdReadFile m_file;
     Reader m_reader;
@@ -67,7 +67,7 @@ private:
     Clock m_clock;
     State m_state = State::Reset;
     uint16_t m_index = 0;
-    uint8_t m_error = 0;
+    uint16_t m_error = 0;
     bool m_available = false, m_loaded = false;
     bool m_repeat = false, m_autoPlay = CFG_SD_MIDI_AUTOPLAY, m_loop = CFG_SD_MIDI_LOOP;
     bool m_waiting = false;

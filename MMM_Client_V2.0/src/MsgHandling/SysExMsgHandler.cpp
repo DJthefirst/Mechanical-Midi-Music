@@ -6,6 +6,7 @@
  */
 
 #include "SysExMsgHandler.h"
+#include "SysExError.h"
 #include "Distributors/DistributorManager.h"
 #include "Instruments/InstrumentControllerBase.h"
 #include "Utility/BitManipulation.h"
@@ -73,7 +74,7 @@ bool SysExMsgHandler::handleDeviceCommand(const MidiMessage& message, std::optio
             response = sysExDiscoverDevices(message);
             return true;
         case (SysEx::DeviceConstructWithDistributors):
-            response = unsupportedCommand(message);
+            response = sysExGetDeviceConstructWithDistributors(message);
             return true;
         case (SysEx::DeviceConstruct):
             if (message.sysExPayloadLength() == 0) {
@@ -292,7 +293,7 @@ MidiMessage SysExMsgHandler::sysExDiscoverDevices(const MidiMessage& message)
     return MidiMessage(m_sourceId, m_destinationId, message.sysExCommand(), deviceID.data(), 2);
 }
 
-// Respond with Device Construct With Distributors
+// TODO: Implement the device construct with distributors response.
 MidiMessage SysExMsgHandler::sysExGetDeviceConstructWithDistributors(const MidiMessage& message)
 {
     return unsupportedCommand(message);
@@ -442,7 +443,7 @@ MidiMessage SysExMsgHandler::sysExGetNumOfDistributors(const MidiMessage& messag
     return MidiMessage(m_sourceId, m_destinationId, message.sysExCommand(), &sizeByte, 1);
 }
 
-// Respond with All Distributors
+// TODO: Implement the aggregate distributor response.
 MidiMessage SysExMsgHandler::sysExGetAllDistributors(const MidiMessage& message)
 {
     return unsupportedCommand(message);
@@ -533,7 +534,7 @@ MidiMessage SysExMsgHandler::sysExGetDistributorMinMaxNotes(const MidiMessage& m
     return MidiMessage(m_sourceId, m_destinationId, message.sysExCommand(), bytesToSend, 2);
 }
 
-// Respond with the requested Distributor Num Polyphonic Notes Config
+// TODO: Implement the distributor polyphonic note count response.
 MidiMessage SysExMsgHandler::sysExGetDistributorNumPolyphonicNotes(const MidiMessage& message)
 {
     return unsupportedCommand(message);
@@ -678,15 +679,14 @@ bool SysExMsgHandler::isValidDestination(const MidiMessage& message) const
     return (message.DestinationID() == Device::GetDeviceID() || message.DestinationID() == 0x00);
 }
 
-MidiMessage SysExMsgHandler::unsupportedCommand(const MidiMessage& message) const
+MidiMessage SysExMsgHandler::unsupportedCommand(const MidiMessage& request) const
 {
-    return commandError(message, SysExError::UnsupportedCommand);
+    return commandError(request, SysExError::UnsupportedCommand);
 }
 
-MidiMessage SysExMsgHandler::commandError(const MidiMessage& message, uint8_t errorCode) const
+MidiMessage SysExMsgHandler::commandError(const MidiMessage& request, uint16_t errorCode) const
 {
-    const uint8_t payload[] = {message.sysExCommand(), errorCode};
-    return MidiMessage(m_sourceId, m_destinationId, SysEx::Error, payload, sizeof(payload));
+    return SysExError::makeMessage(m_sourceId, request.SourceID(), request.sysExCommand(), errorCode);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////

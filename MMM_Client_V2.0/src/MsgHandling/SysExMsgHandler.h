@@ -105,8 +105,8 @@ private:
     // Helper methods
     void broadcastDeviceChanged();
     bool isValidDestination(const MidiMessage& message) const;
-    MidiMessage commandError(const MidiMessage& message, uint8_t errorCode) const;
-    MidiMessage unsupportedCommand(const MidiMessage& message) const;
+    MidiMessage commandError(const MidiMessage& request, uint16_t errorCode) const;
+    MidiMessage unsupportedCommand(const MidiMessage& request) const;
     
     // Local Storage helpers
     #ifdef CFG_EXTRA_LOCAL_STORAGE

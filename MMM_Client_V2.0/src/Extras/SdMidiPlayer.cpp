@@ -2,6 +2,7 @@
 
 #if defined(CFG_EXTRA_SD_MIDI_PLAYER)
 #include "Device.h"
+#include "MsgHandling/SysExError.h"
 #include "Utility/BitManipulation.h"
 #include <algorithm>
 #include <cstring>
@@ -9,7 +10,7 @@
 SdMidiPlayer::SdMidiPlayer(Dispatch dispatch, StopOutputs stopOutputs, ReportError reportError, Clock clock)
     : m_dispatch(dispatch), m_stopOutputs(stopOutputs), m_reportError(reportError), m_clock(clock) {}
 
-bool SdMidiPlayer::fail(uint8_t error) {
+bool SdMidiPlayer::fail(uint16_t error) {
     m_error = error;
     stop(State::Stopped);
     m_loaded = false;
@@ -273,9 +274,8 @@ void SdMidiPlayer::update(uint32_t nowMs) {
     }
 }
 
-MidiMessage SdMidiPlayer::errorResponse(const MidiMessage& request, uint8_t error) const {
-    const uint8_t payload[] = {SysEx::ExtraPlayback, error};
-    return MidiMessage(Device::GetDeviceID(), request.SourceID(), SysEx::Error, payload, sizeof(payload));
+MidiMessage SdMidiPlayer::errorResponse(const MidiMessage& request, uint16_t error) const {
+    return SysExError::makeMessage(Device::GetDeviceID(), request.SourceID(), request.sysExCommand(), error);
 }
 
 std::optional<MidiMessage> SdMidiPlayer::processCommand(const MidiMessage& message, uint32_t nowMs) {

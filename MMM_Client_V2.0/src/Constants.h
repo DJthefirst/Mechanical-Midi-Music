@@ -149,15 +149,20 @@ namespace SysEx {
 }
 
 namespace SysExError {
-    constexpr uint8_t UnsupportedCommand = 0x01;
-    constexpr uint8_t InvalidPayload = 0x02;
-    constexpr uint8_t InvalidDistributor = 0x03;
-    constexpr uint8_t InvalidSongIndex = 0x04;
-    constexpr uint8_t SdUnavailable = 0x05;
-    constexpr uint8_t NoSong = 0x06;
-    constexpr uint8_t InvalidMidiFile = 0x07;
-    constexpr uint8_t IoError = 0x08;
-    constexpr uint8_t CapacityExceeded = 0x09;
+    // General errors
+    constexpr uint16_t UnsupportedCommand = 0x0001;
+    constexpr uint16_t InvalidPayload = 0x0002;
+
+    // Distributor errors
+    constexpr uint16_t InvalidDistributor = 0x3040;
+
+    // Extra playback errors
+    constexpr uint16_t InvalidSongIndex = 0x6340;
+    constexpr uint16_t SdUnavailable = 0x6341;
+    constexpr uint16_t NoSong = 0x6342;
+    constexpr uint16_t InvalidMidiFile = 0x6343;
+    constexpr uint16_t IoError = 0x6344;
+    constexpr uint16_t CapacityExceeded = 0x6345;
 };
 
 namespace MidiPlayerSubCmd {

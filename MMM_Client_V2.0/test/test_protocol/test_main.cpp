@@ -1,6 +1,7 @@
 #include <unity.h>
 
 #include "MsgHandling/MidiMessage.h"
+#include "MsgHandling/SysExError.h"
 #include "Networks/MidiStreamParser.h"
 #include "Networks/NetworkUSB/ESP32_S3_USBMidiCodec.h"
 #include "Utility/Crc8.h"
@@ -17,6 +18,15 @@ void test_sysex_constructor_creates_complete_packet() {
     TEST_ASSERT_EQUAL_UINT16(0x0123, message.SourceID());
     TEST_ASSERT_EQUAL_UINT16(0x0234, message.DestinationID());
     TEST_ASSERT_EQUAL_UINT8(0xF7, message.buffer[message.length - 1]);
+}
+
+void test_sysex_error_includes_request_message_id_before_error_code() {
+    const auto message = SysExError::makeMessage(0x18, SysEx::Server, SysEx::GetAllDistributors,
+        SysExError::UnsupportedCommand);
+    const uint8_t expected[] = {0xF0, 0x7D, 0x00, 0x18, 0x7F, 0x7F, 0x0E, 0x32, 0x00, 0x01, 0xF7};
+
+    TEST_ASSERT_EQUAL_UINT8(sizeof(expected), message.length);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, message.buffer.data(), sizeof(expected));
 }
 
 void test_incomplete_sysex_has_no_payload() {
@@ -174,6 +184,7 @@ void test_udp_frame_requires_one_complete_message() {
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_sysex_constructor_creates_complete_packet);
+    RUN_TEST(test_sysex_error_includes_request_message_id_before_error_code);
     RUN_TEST(test_incomplete_sysex_has_no_payload);
     RUN_TEST(test_sysex_payload_is_bounded_to_packet_capacity);
     RUN_TEST(test_crc_detects_record_corruption);

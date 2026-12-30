@@ -43,13 +43,13 @@ The serial parser now handles:
 - Complete SysEx packets including `0xF7`.
 - Oversized SysEx packets by discarding through the terminator.
 
-SysEx error packets use command `0x0E` and a two-byte payload containing the failed command and error code:
+SysEx error packets use command `0x0E`, followed by the original request's message ID and the two bytes of the error constant, category first. General codes `0x00`–`0x3E` use category `0x00`; specialized codes `0x40`–`0x7E` use the category encoded in the constant. `0x3F` and `0x7F` are reserved for expansion. Interpret the final two bytes together: for example, `63 42` means `ExtraPlayback` reported `NoSong`. The shared and distributor errors used by the remediation are:
 
 | Error | Value |
 | --- | --- |
 | Unsupported command | `0x01` |
 | Invalid payload | `0x02` |
-| Invalid distributor | `0x03` |
+| Invalid distributor (`0x30`–`0x4E` command group) | `0x40` |
 
 `DeviceConstructWithDistributors`, `GetAllDistributors`, and distributor polyphonic-note aggregation need a versioned multipart protocol to exceed the fixed 128-byte MIDI packet. They now return Unsupported instead of empty or misleading substitute data.
 
