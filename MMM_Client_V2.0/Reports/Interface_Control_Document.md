@@ -95,8 +95,9 @@ Sources: [application entry point](../src/main.cpp), [optional extras lifecycle]
 6. In `Extras::init()`, load runtime configuration from local storage if enabled.
 7. Reset all instruments, even when no extras are enabled.
 8. If enabled, register and initialize the SD MIDI player before returning from `Extras::init()`.
-9. Send `DeviceReady` from the runtime device ID to server address `0x3FFF` on every configured network.
-10. Each loop polls each network for at most one returned message, calls the controller's `periodic()` for timeout handling, then runs `Extras::periodic()` for enabled SD playback and LED refresh.
+9. If `CFG_STARTUP_SOUND_NOTES` is defined in `instrument_cfg`, play the full sequence on all outputs regardless of the device mute setting. Startup playback does not require a distributor. The startup routine services controller timeouts while waiting and stops each note after one second if the controller has not already stopped it.
+10. Send `DeviceReady` from the runtime device ID to server address `0x3FFF` on every configured network.
+11. Each loop polls the networks, calls the controller's `periodic()` for timeout handling, then services enabled extras.
 
 No distributors are active by default. To opt in, define `CFG_STARTUP_DISTRIBUTORS` at the end of the `instrument_cfg` section as shown in the [Example instrument profile](../src/config/Example/Example.ini), and disable `CFG_EXTRA_LOCAL_STORAGE`. When local storage is enabled, saved configuration takes precedence and startup defaults are not applied. Without startup, restored, or host-created distributors, ordinary Note On/Off messages do not reach an instrument. Direct SysEx control does not require a distributor.
 

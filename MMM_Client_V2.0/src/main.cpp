@@ -7,7 +7,7 @@
  */
 
 // See Device.h and the Configs folder for device setup.
-// Configuration is selected in platformio.ini build_flags section
+// Configuration is selected in platformio.ini build_flags section.
 
 #include <Arduino.h>
 #include <memory>
@@ -18,8 +18,9 @@
 #include "MsgHandling/SysExMsgHandler.h"
 #include "MsgHandling/MidiMsgHandler.h"
 #include "Extras/Extras.h"
+#include "Utility/StartupSound.h"
 
-// Include the selected instrument type
+// Include the selected instrument type.
 #define STRINGIFY(x) #x
 #define INCLUDE_FILE(x) STRINGIFY(x)
   #include CFG_INSTRUMENT_TYPE_VALUE
@@ -33,7 +34,6 @@ std::unique_ptr<NetworkManager> network;
 std::unique_ptr<SysExMsgHandler> sysExHandler;
 std::unique_ptr<MidiMsgHandler> midiMsgHandler;
 std::unique_ptr<MessageRouter> messageRouter;
-
 
 void setup() {
 
@@ -59,27 +59,30 @@ void setup() {
   });
 
 
-  // Begin network communication
+  // Begin network communication.
   network->begin();
   delay(100);
 
   // Initialize extras (e.g., SD MIDI player, local storage, etc.)
   Extras::init(*distributorManager, *instrumentController, *midiMsgHandler, *sysExHandler, network.get());
 
-  // Reset all instrument outputs before starting
+  // Reset all instrument outputs before starting.
   instrumentController->resetAll();
 
-  // Send Device Ready to Connect
+  // Play startup sound if configured.
+  Utility::serviceStartupSound(*instrumentController);
+
+  // Send Device Ready to Connect.
   MidiMessage ready(Device::GetDeviceID(), SysEx::Server, SysEx::DeviceReady, nullptr, 0);
   network->sendMessage(ready);
 }
 
 void loop() {
 
-  // Periodically read incoming messages
+  // Periodically read incoming messages.
   messageRouter->processMessages();
   
-  // Handle instrument timeouts and periodic updates
+  // Handle instrument timeouts and periodic updates.
   instrumentController->periodic();
   
   // Run periodic extras updates (e.g., SD MIDI playback).
