@@ -42,9 +42,7 @@ std::optional<MidiMessage> MidiMsgHandler::processMessage(const MidiMessage& mes
             return processSystemMessage(message);
         case(Midi::NoteOff):
         case(Midi::NoteOn):
-            if (message.length < 3) break;
-            // A muted device ignores new notes. Note offs still pass so nothing is left hanging.
-            if (Device::Muted && msgType == Midi::NoteOn) break;
+            if (Device::Muted || message.length < 3) break;
             // Route message to appropriate distributors based on channel
             if (m_distributorManager) m_distributorManager->distributeMessage(message);
             break;
@@ -83,7 +81,7 @@ void MidiMsgHandler::processCC(const MidiMessage& message)
             m_instrumentController->stopAll();
             break;
         case(MidiCC::AllNotesOff):
-            m_instrumentController->stopAll();
+            m_instrumentController->stopNotes(nullptr, channel);
             break;
         case(MidiCC::Monophonic):
             //Device::setPolyphonic(false);

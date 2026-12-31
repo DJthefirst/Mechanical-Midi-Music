@@ -111,21 +111,7 @@ bool Distributor::instrumentEnabled(int instrumentId) const noexcept {
 }
 
 void Distributor::stopActiveNotes() {
-    // Iterate through all possible instruments and if this distributor
-    // is recorded as the last distributor for that instrument, stop the
-    // note to avoid hanging notes and clear the tracking pointer.
-
-    for (uint8_t i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; ++i) {
-        const Distributor* last = m_instrumentController->getLastDistributor(i);
-        if (last == this) {
-            if (m_instrumentController->getNumActiveNotes(i) != 0) {
-                m_instrumentController->stopNote(i, 0, 0, 0);
-            }
-            // Always release ownership. Polyphonic instruments do not clear it in stopNote(),
-            // and a stale pointer would be inherited by a later distributor at the same address.
-            m_instrumentController->setLastDistributor(i, nullptr, NONE);
-        }
-    }
+    m_instrumentController->stopNotes(this, NONE);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////

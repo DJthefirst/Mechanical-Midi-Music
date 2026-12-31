@@ -9,16 +9,14 @@
 #include "../Device.h"
 #include "../Instruments/InstrumentControllerBase.h"
 
+bool DistributionStrategy::canOverwriteInstrument() const {
+    return m_distributor->getNoteOverwrite() || m_instrumentController->isPolyphonic();
+}
+
 // Shared by every strategy's stopActiveInstrument()
 bool DistributionStrategy::stopIfPlaying(uint8_t instrument, uint8_t note, uint8_t velocity, uint8_t channel) {
-    if (m_distributor->getInstruments()[instrument]
-        && m_instrumentController->getLastDistributor(instrument) == m_distributor
-        && m_instrumentController->getLastChannel(instrument) == channel
-        && m_instrumentController->isNoteActive(instrument, note)) {
-        m_instrumentController->stopNote(instrument, note, velocity, channel);
-        return true;
-    }
-    return false;
+    return m_distributor->getInstruments()[instrument]
+        && m_instrumentController->stopNote(instrument, note, velocity, channel, m_distributor);
 }
 
 // Round Robin with Load Balancing Strategy
@@ -50,7 +48,8 @@ void RoundRobinBalanceStrategy::playNextInstrument(uint8_t note, uint8_t velocit
             leastActiveNotes = activeNotes;
         }
     }
-    if(instrumentLeastActive != NONE) {
+    if (instrumentLeastActive != NONE && canOverwriteInstrument()) {
+        m_currentInstrument = instrumentLeastActive;
         m_instrumentController->playNote(instrumentLeastActive, note, velocity, channel, m_distributor);
     }
 }
@@ -79,6 +78,7 @@ void RoundRobinStrategy::playNextInstrument(uint8_t note, uint8_t velocity, uint
         
         // Check if valid instrument
         if (!instruments[m_currentInstrument]) continue;
+        if (!canOverwriteInstrument() && m_instrumentController->getNumActiveNotes(m_currentInstrument)) continue;
         m_instrumentController->playNote(m_currentInstrument, note, velocity, channel, m_distributor);
         return;
     }
@@ -123,7 +123,7 @@ void AscendingStrategy::playNextInstrument(uint8_t note, uint8_t velocity, uint8
             instrumentLeastActive = i;
         }
     }
-    if(validInstrument) {
+    if(validInstrument && canOverwriteInstrument()) {
         m_instrumentController->playNote(instrumentLeastActive, note, velocity, channel, m_distributor);
     }
 }
@@ -161,7 +161,7 @@ void DescendingStrategy::playNextInstrument(uint8_t note, uint8_t velocity, uint
             instrumentLeastActive = i;
         }
     }
-    if(validInstrument) {
+    if(validInstrument && canOverwriteInstrument()) {
         m_instrumentController->playNote(instrumentLeastActive, note, velocity, channel, m_distributor);
     }
 }
@@ -177,12 +177,12 @@ void StraightThroughStrategy::playNextInstrument(uint8_t note, uint8_t velocity,
    
     uint8_t instrumentId = channel; // Map channel directly to instrument ID
     if (instrumentId < HardwareConfig::MAX_NUM_INSTRUMENTS &&
-        m_distributor->getInstruments()[instrumentId]) {
+        m_distributor->getInstruments()[instrumentId] &&
+        (canOverwriteInstrument() || !m_instrumentController->getNumActiveNotes(instrumentId))) {
             m_instrumentController->playNote(instrumentId, note, velocity, channel, m_distributor);
     }
 }
 
 void StraightThroughStrategy::stopActiveInstrument(uint8_t note, uint8_t velocity, uint8_t channel) {
-    int instrumentId = channel % HardwareConfig::MAX_NUM_INSTRUMENTS; // Map channel directly to instrument ID
-    stopIfPlaying(instrumentId, note, velocity, channel);
+    if (channel < HardwareConfig::MAX_NUM_INSTRUMENTS) stopIfPlaying(channel, note, velocity, channel);
 }

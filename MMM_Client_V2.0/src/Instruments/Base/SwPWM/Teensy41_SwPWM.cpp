@@ -2,7 +2,6 @@
 #if defined(PLATFORM_TEENSY41) && (defined(CFG_INSTRUMENT_SWPWM) || defined(CFG_INSTRUMENT_STEPSW) || defined(CFG_INSTRUMENT_STEPSWSHIFT)) && defined(CFG_COMPONENT_PWM)
 
 #include "Instruments/Base/SwPWM/Teensy41_SwPWM.h"
-#include "Instruments/Components/NoteTable.h"
 #include "Arduino.h"
 #include "Distributors/Distributor.h"
 #include <bitset>
@@ -13,12 +12,6 @@ struct InterruptLock {
     InterruptLock() { noInterrupts(); }
     ~InterruptLock() { interrupts(); }
 };
-
-#ifdef CFG_PWM_NOTES_DOUBLE
-constexpr uint32_t periodTransitionsPerCycle = 2;
-#else
-constexpr uint32_t periodTransitionsPerCycle = 1;
-#endif
 }
 
 // Define constants for PWM configuration
@@ -29,15 +22,7 @@ static_assert(numPwmPins >= HardwareConfig::MAX_NUM_INSTRUMENTS,
 
 // Define static member variables
 std::array<uint8_t, HardwareConfig::MAX_NUM_INSTRUMENTS> Teensy41_SwPWM::m_activeNotes = {};
-uint8_t Teensy41_SwPWM::m_numActiveNotes = 0;
-std::array<uint8_t, Midi::NUM_CH> Teensy41_SwPWM::m_modulationWheel = {};
-std::array<uint32_t, HardwareConfig::MAX_NUM_INSTRUMENTS> Teensy41_SwPWM::m_notePeriodQ8 = {};
-std::array<uint32_t, HardwareConfig::MAX_NUM_INSTRUMENTS> Teensy41_SwPWM::m_activePeriodQ8 = {};
-std::array<uint32_t, HardwareConfig::MAX_NUM_INSTRUMENTS> Teensy41_SwPWM::m_phaseQ8 = {};
 std::bitset<HardwareConfig::MAX_NUM_INSTRUMENTS> Teensy41_SwPWM::m_currentState = 0;
-std::array<uint16_t, HardwareConfig::MAX_NUM_INSTRUMENTS> Teensy41_SwPWM::m_vibratoPhase = {};
-std::array<uint8_t,HardwareConfig::MAX_NUM_INSTRUMENTS> Teensy41_SwPWM::m_vibratoDepth = {};
-std::array<uint8_t,HardwareConfig::MAX_NUM_INSTRUMENTS> Teensy41_SwPWM::m_vibratoRate = {}; //slow default rate
 
 Teensy41_SwPWM::Teensy41_SwPWM() : InstrumentControllerBase()
 {
@@ -54,10 +39,6 @@ Teensy41_SwPWM::Teensy41_SwPWM() : InstrumentControllerBase()
     // handler.
     InterruptTimer::initialize(CFG_TIMER_RESOLUTION_US, nullptr);
     InterruptTimer::setCallback(Tick);
-
-
-    //Initialize Default values
-    std::fill_n(m_pitchBend, Midi::NUM_CH, Midi::CTRL_CENTER);
 }
 
 void Teensy41_SwPWM::reset(uint8_t instrument)
@@ -76,29 +57,15 @@ void Teensy41_SwPWM::playNote(uint8_t instrument, uint8_t note, uint8_t velocity
     if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS || note > 127 || channel >= Midi::NUM_CH) return;
 
     // Pitch bend uses floating point math, so it is done before interrupts are disabled
-    const uint32_t activePeriodQ8 = NoteTables::applyPitchBendToNoteQ8(
-        note, m_pitchBend[channel], CFG_TIMER_RESOLUTION_US, periodTransitionsPerCycle);
+    const auto period = m_swNoteScheduler.periodForNote(note, channel);
 
+    const uint32_t now = millis();
+    m_lastChannel[instrument] = channel;
+    m_noteStartTime[instrument] = now;
     InterruptLock lock;
-
-    // Only increment counter if this instrument wasn't already playing a note
-    bool wasActive = (m_activeNotes[instrument] != 0);
-    
-    m_activeInstruments.set(instrument);
+    m_swNoteScheduler.start(instrument, period, now, !m_numActiveNotes);
+    if (!m_activeNotes[instrument]) ++m_numActiveNotes;
     m_activeNotes[instrument] = (MSB_BITMASK | note);
-    m_notePeriodQ8[instrument] = NoteTables::applyPitchBendToNoteQ8(
-        note, Midi::CTRL_CENTER, CFG_TIMER_RESOLUTION_US, periodTransitionsPerCycle);
-    m_activePeriodQ8[instrument] = activePeriodQ8;
-    m_phaseQ8[instrument] = 0;
-
-    m_noteStartTime[instrument] = millis(); // Record when note started for timeout tracking
-
-    m_vibratoDepth[instrument] = Device::Vibrato ? m_modulationWheel[channel] : 0;
-    m_vibratoRate[instrument] = m_vibratoDepth[instrument] >> 3; // Set vibrato rate from modulation wheel
-
-    if (!wasActive) {
-        m_numActiveNotes++;
-    }
     return;
 }
 
@@ -107,43 +74,28 @@ void Teensy41_SwPWM::stopNote(uint8_t instrument, uint8_t note, uint8_t velocity
     if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS) return;
     InterruptLock lock;
 
-    // Only decrement if there was actually an active note
-    bool wasActive = (m_activeNotes[instrument] != 0);
-    
-    m_activeInstruments.reset(instrument);
+    if (m_activeNotes[instrument]) --m_numActiveNotes;
     m_lastDistributor[instrument] = nullptr;
     m_lastChannel[instrument] = NONE;
     m_noteStartTime[instrument] = 0;
     m_activeNotes[instrument] = 0;
-    m_notePeriodQ8[instrument] = 0;
-    m_activePeriodQ8[instrument] = 0;
-    m_phaseQ8[instrument] = 0;
-    m_vibratoPhase[instrument] = 0;  // Reset vibrato phase to prevent carryover
-    m_vibratoDepth[instrument] = 0;  // Reset vibrato depth to prevent carryover
+    m_swNoteScheduler.stop(instrument);
     m_currentState.reset(instrument);  // Reset pin state bit
     digitalWriteFast(pwmPins[instrument], 0);
     
-    if (wasActive && m_numActiveNotes > 0) {
-        m_numActiveNotes--;
-    }
     return;
 }
 
 void Teensy41_SwPWM::stopAll(){
     InterruptLock lock;
 
-    std::fill_n(m_pitchBend, Midi::NUM_CH, Midi::CTRL_CENTER);
     m_numActiveNotes = 0;
     m_lastDistributor.fill(nullptr);
     m_lastChannel.fill(NONE);
     m_noteStartTime.fill(0);
     m_activeNotes = {};
-    m_notePeriodQ8 = {};
-    m_activePeriodQ8 = {};
-    m_phaseQ8 = {};
+    m_swNoteScheduler.stopAll();
     m_currentState.reset();
-    m_vibratoPhase = {};
-    m_vibratoDepth = {};
 
     for(uint8_t i = 0; i < numPwmPins; i++){
         digitalWriteFast(pwmPins[i], LOW);
@@ -160,34 +112,10 @@ it's crucial that any computations here be kept to a minimum!
 */
 void Teensy41_SwPWM::Tick()
 {
-    // Early exit if no notes are active
-    if(m_numActiveNotes == 0) return;
-
-    // Go through every Instrument
-    for (int i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; i++) {
-        //If note active increase tick until period reset and toggle pin
-        if (m_activePeriodQ8[i] > 0){
-            // Apply vibrato if enabled (modulation wheel > 0)
-            uint32_t targetPeriodQ8 = m_activePeriodQ8[i];
-            
-            #ifdef VIBRATO_ENABLED
-            // Only apply vibrato if depth is non-zero AND the note period is valid
-            if (m_vibratoDepth[i] > 0) {
-                // Optimized vibrato: update phase less frequently
-                if (((m_phaseQ8[i] >> NoteTables::PERIOD_FRACTION_BITS) & 0x07) == 0) {
-                    m_vibratoPhase[i] = NoteTables::updateVibratoPhase(m_vibratoPhase[i], m_vibratoRate[i]);
-                }
-                
-                // Calculate vibrato offset and apply to period
-                int16_t vibratoOffset = NoteTables::calculateVibratoOffset(m_vibratoPhase[i], m_vibratoDepth[i]);
-                targetPeriodQ8 =
-                    NoteTables::applyVibratoToPeriodQ8(m_activePeriodQ8[i], vibratoOffset);
-            }
-            #endif
-            
-            if (NoteTables::advancePeriodQ8(targetPeriodQ8, m_phaseQ8[i])) {
-                togglePin(i);
-            }
+    if (!m_numActiveNotes) return;
+    for (uint8_t i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; ++i) {
+        if (m_swNoteScheduler.advance(i)) {
+            togglePin(i);
         }
     }
 }
@@ -217,48 +145,19 @@ bool Teensy41_SwPWM::isNoteActive(uint8_t instrument, uint8_t note)
 }
 
 void Teensy41_SwPWM::setPitchBend(uint8_t channel, uint16_t bend){
-    // The floating point math runs with interrupts enabled; only the period update is locked
-    m_pitchBend[channel] = bend; 
-    for (uint8_t i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; i++){
-        if(m_lastChannel[i] == channel){
-            if(m_notePeriodQ8[i] == 0) continue;
-            // Mask off the MSB flag bit to get the actual note value (0-127)
-            uint8_t note = m_activeNotes[i] & (~MSB_BITMASK);
-            
-            const uint32_t bentPeriodQ8 = NoteTables::applyPitchBendToNoteQ8(
-                note, bend, CFG_TIMER_RESOLUTION_US, periodTransitionsPerCycle);
-
-            InterruptLock lock;
-            m_activePeriodQ8[i] = bentPeriodQ8;
-        }
-    }
+    m_swNoteScheduler.setPitchBend<InterruptLock>(channel, bend, Device::Vibrato, m_activeNotes, m_lastChannel);
 }
 
-void Teensy41_SwPWM::setControlChange(uint8_t channel, uint8_t controller, uint8_t value)
-{
-    InterruptLock lock;
-
-        // Map modulation wheel (0-127) to vibrato depth (0-127)
-        // The depth will determine how much pitch variation occurs
-    switch(controller) {
-
-        case MidiCC::ModulationWheel:
-            #ifndef CFG_VIBRATO_ENABLED
-                return;
-            #endif
-            
-            m_modulationWheel[channel] = value;
-            for (uint8_t i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; i++){
-                if(m_lastChannel[i] == channel){
-                    if(m_notePeriodQ8[i] == 0) continue;
-                    if(m_lastDistributor[i] == nullptr) continue;
-                    m_vibratoDepth[i] = value;
-                    m_vibratoRate[i] = value >> 3; // Higher modulation wheel = faster vibrato
-                }
-            }
-            break;
-    }
+void Teensy41_SwPWM::setControlChange(uint8_t channel, uint8_t controller, uint8_t value) {
+    m_swNoteScheduler.setControlChange(channel, controller, value);
 }
+
+#ifdef CFG_VIBRATO_ENABLED
+void Teensy41_SwPWM::periodic() {
+    checkInstrumentTimeouts();
+    if (m_numActiveNotes) m_swNoteScheduler.updateVibrato<InterruptLock>(millis(), Device::Vibrato, m_activeNotes, m_lastChannel);
+}
+#endif
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Timeout Tracking Functions

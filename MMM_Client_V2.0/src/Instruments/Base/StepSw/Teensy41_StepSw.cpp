@@ -3,7 +3,6 @@
 
 #include "Instruments/Base/StepSw/Teensy41_StepSw.h"
 #include "Instruments/Components/InterruptTimer.h"
-#include "Instruments/Components/NoteTable.h"
 #include "Arduino.h"
 #include <bitset>
 
@@ -50,15 +49,10 @@ it's crucial that any computations here be kept to a minimum!
 
 void Teensy41_StepSw::tick()
 {
-    // Early exit if no notes are active
-    if(m_numActiveNotes == 0) return;
-
-    // Go through every Instrument
-    for (int i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; i++) {
-        if (m_activePeriodQ8[i] > 0){
-            if (NoteTables::advancePeriodQ8(m_activePeriodQ8[i], m_phaseQ8[i])) {
-                togglePin(i);
-            }
+    if (!m_numActiveNotes) return;
+    for (uint8_t i = 0; i < HardwareConfig::MAX_NUM_INSTRUMENTS; ++i) {
+        if (m_swNoteScheduler.advance(i)) {
+            togglePin(i);
         }
     }
 }

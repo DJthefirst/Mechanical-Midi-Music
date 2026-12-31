@@ -102,12 +102,8 @@ bool DistributorManager::setDistributor(const uint8_t data[], size_t length)
 // Send message to all distributors which accept the designated message's channel.
 void DistributorManager::distributeMessage(const MidiMessage& message)
 {
-    // In omni mode every distributor listens on all channels
-    const uint8_t channel = message.channel();
     for (const auto& distributor : m_distributors) {
-        if (Device::OmniMode || distributor->getChannels()[channel]) {
-            distributor->processMessage(message);
-        }
+        distributor->processMessage(message);
     }
 }
 
@@ -266,7 +262,6 @@ void DistributorManager::toggleDistributorMute(uint16_t distributorId)
     if (distributorId < m_distributors.size()) {
         m_distributors[distributorId]->toggleMuted();
         localStorageUpdateDistributor(distributorId, getDistributorSerial(distributorId).data());
-        m_ptrInstrumentController->stopAll();
         broadcastDistributorChanged();
     }
 }

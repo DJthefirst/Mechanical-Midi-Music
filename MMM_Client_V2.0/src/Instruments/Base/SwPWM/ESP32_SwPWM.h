@@ -3,6 +3,8 @@
 #include "Constants.h"
 #include "Config.h"
 #include "Instruments/InstrumentControllerBase.h"
+#include "Device.h"
+#include "Instruments/Components/SwNoteScheduler.h"
 #include <cstdint>
 using std::int8_t;
 
@@ -18,22 +20,13 @@ protected:
 
     //[Instrument][ActiveNote] MSB is set if note is Active the 7 LSBs are the Notes Value 
     static std::array<uint8_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_activeNotes;
-    static uint8_t m_numActiveNotes;
-    static std::array<uint8_t,Midi::NUM_CH> m_modulationWheel; //Indexed by MIDI channel
+    inline static volatile uint8_t m_numActiveNotes = 0;
+    inline static SwNoteScheduler m_swNoteScheduler{};
 
     //Instrument Attributes
-    static std::array<uint32_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_notePeriodQ8;
-    static std::array<uint32_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_activePeriodQ8;
-    static std::array<uint32_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_phaseQ8;
     static std::bitset<HardwareConfig::MAX_NUM_INSTRUMENTS> m_currentState; //IO
 
-    //Vibrato Attributes
-    static std::array<uint16_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_vibratoPhase; //Vibrato phase counter
-    static std::array<uint8_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_vibratoDepth;   //Vibrato depth (controlled by modulation wheel)
-    static std::array<uint8_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_vibratoRate;    //Vibrato rate (speed of oscillation)
-
-
-public: 
+public:
     ESP32_SwPWM();
     void reset(uint8_t instrument) override;
     void resetAll() override;
@@ -50,5 +43,8 @@ public:
 
     //Timeout tracking functions
     void checkInstrumentTimeouts() override;
+#ifdef CFG_VIBRATO_ENABLED
+    void periodic() override;
+#endif
 
 };

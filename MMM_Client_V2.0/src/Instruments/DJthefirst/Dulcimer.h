@@ -77,8 +77,12 @@ private:
     static IShiftRegister<NUM_REG2_OUTPUTS>* m_shiftReg2;  // Second shift register (C5-B5)
     
     // Tracking arrays
-    static std::array<uint32_t, NUM_OUTPUTS> m_outputStartTime;
-    static uint8_t m_numActiveNotes;
+    std::bitset<NUM_OUTPUTS> m_activeOutputs;
+    std::array<uint32_t, NUM_OUTPUTS> m_outputStartTime{};
+    std::array<const Distributor*, NUM_OUTPUTS> m_owners{};
+    std::array<uint8_t, NUM_OUTPUTS> m_channels{};
+    void releaseOutput(uint8_t output);
+    void flushOutputs();
 
 public: 
     Dulcimer();
@@ -86,6 +90,10 @@ public:
     void reset(uint8_t instrument) override;
     void resetAll() override;
     void playNote(uint8_t instrument, uint8_t note, uint8_t velocity, uint8_t channel) override;
+    void playNote(uint8_t instrument, uint8_t note, uint8_t velocity, uint8_t channel, const Distributor* owner) override;
+    bool isPolyphonic() const override { return true; }
+    bool hasNote(uint8_t instrument, uint8_t note, uint8_t channel, const Distributor* distributor) override;
+    void stopNotes(const Distributor* distributor, uint8_t channel) override;
     void stopNote(uint8_t instrument, uint8_t note, uint8_t velocity, uint8_t channel) override;
     void stopAll() override;
 

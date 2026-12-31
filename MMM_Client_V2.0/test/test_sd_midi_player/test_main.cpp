@@ -289,6 +289,33 @@ void test_preparation_latency_is_not_playback_time_or_inter_song_delay() {
     TEST_ASSERT_EQUAL_UINT32(0, player.positionMs());
 }
 
+void test_cached_duration_and_repeat() {
+    std::vector<uint8_t> track;
+    for (int i = 0; i < 1152; ++i) track.insert(track.end(), {1,0xC0,static_cast<uint8_t>(i % 128)});
+    track.insert(track.end(), {96,0xFF,0x2F,0});
+    addSong("a.MID", midi({track}));
+    SdMidiPlayer player(dispatch, stopOutputs, report);
+    TEST_ASSERT_TRUE(player.begin());
+    TestSd::readDelayMs = 1;
+    command(player, {MidiPlayerSubCmd::Play});
+    const uint32_t scan = TestSd::clock;
+    const auto target = Utility::encodeTo7Bit(std::bitset<28>(5500));
+    command(player, {MidiPlayerSubCmd::SetPosition,target[0],target[1],target[2],target[3]});
+    player.update(0);
+    TEST_ASSERT_EQUAL_UINT32(1, dispatched.size());
+    TEST_ASSERT_EQUAL_UINT8(1055 % 128, dispatched[0].buffer[1]);
+    command(player, {MidiPlayerSubCmd::Repeat,1});
+    const auto beforeRepeat = TestSd::clock;
+    player.update(1000);
+    TEST_ASSERT_EQUAL_UINT32(0, player.positionMs());
+    TEST_ASSERT_LESS_THAN_UINT32(scan / 4, TestSd::clock - beforeRepeat);
+    command(player, {MidiPlayerSubCmd::Next});
+    const auto beforePrev = TestSd::clock;
+    command(player, {MidiPlayerSubCmd::Prev});
+    TEST_ASSERT_EQUAL_UINT32(6500, player.durationMs());
+    TEST_ASSERT_LESS_THAN_UINT32(scan / 4, TestSd::clock - beforePrev);
+}
+
 void test_exact_duration_and_filename_limits() {
     TestSd::files.clear();
     auto bytes = midi({{0,0xFF,0x51,3,0,3,0xE8,0xFF,0xFF,0xFF,0x7F,0xFF,0x2F,0}});
@@ -323,5 +350,6 @@ int main() {
     RUN_TEST(test_playlist_and_update_budget_are_bounded);
     RUN_TEST(test_preparation_latency_is_not_playback_time_or_inter_song_delay);
     RUN_TEST(test_exact_duration_and_filename_limits);
+    RUN_TEST(test_cached_duration_and_repeat);
     return UNITY_END();
 }

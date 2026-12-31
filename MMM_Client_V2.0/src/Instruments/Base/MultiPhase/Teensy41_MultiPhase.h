@@ -3,6 +3,7 @@
 #include "Constants.h"
 #include "Config.h"
 #include "Instruments/InstrumentControllerBase.h"
+#include "Instruments/Components/SwNoteScheduler.h"
 #include <cstdint>
 using std::int8_t;
 
@@ -10,7 +11,7 @@ using std::int8_t;
     #define INSTRUMENT_TYPE Teensy41_MultiPhase
 #endif
 
-/* Outputs a PWM signal at the Notes Frequency on each Digital IO Pin */
+/* Each instrument drives an enable pin and a sequence of phase output patterns. */
 class Teensy41_MultiPhase : public InstrumentControllerBase{
 protected:
     static void tick();
@@ -18,19 +19,11 @@ protected:
 
     //[Instrument][ActiveNote] MSB is set if note is Active the 7 LSBs are the Notes Value 
     static std::array<uint8_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_activeNotes;
-    static uint8_t m_numActiveNotes;
+    inline static volatile uint8_t m_numActiveNotes = 0;
+    inline static SwNoteScheduler m_swNoteScheduler{};
 
     //Instrument Attributes
-    static std::array<uint32_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_notePeriodQ8;
-    static std::array<uint32_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_activePeriodQ8;
-    static std::array<uint32_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_phaseQ8;
     static std::array<uint8_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_currentState; //Step in Wave Table
-
-    //Vibrato Attributes
-    static std::array<uint16_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_vibratoPhase; //Vibrato phase counter
-    static std::array<uint8_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_vibratoDepth;   //Vibrato depth (controlled by modulation wheel)
-    static std::array<uint8_t,HardwareConfig::MAX_NUM_INSTRUMENTS> m_vibratoRate;    //Vibrato rate (speed of oscillation)
-
 
 public: 
     Teensy41_MultiPhase();
@@ -42,11 +35,16 @@ public:
 
     void setPitchBend(uint8_t channel, uint16_t value) override;
 
+    void setControlChange(uint8_t channel, uint8_t controller, uint8_t value) override;
+
     Instrument getInstrumentType() const override { return Instrument::SW_PWM; }
     uint8_t getNumActiveNotes(uint8_t instrument) override;
     bool isNoteActive(uint8_t instrument, uint8_t note) override;
 
     //Timeout tracking functions
     void checkInstrumentTimeouts() override;
+#ifdef CFG_VIBRATO_ENABLED
+    void periodic() override;
+#endif
 
 };

@@ -8,15 +8,9 @@
 // Static member definitions
 IShiftRegister<NUM_REG1_OUTPUTS>* Dulcimer::m_shiftReg1 = nullptr;
 IShiftRegister<NUM_REG2_OUTPUTS>* Dulcimer::m_shiftReg2 = nullptr;
-std::array<uint32_t, NUM_OUTPUTS> Dulcimer::m_outputStartTime = {};
-uint8_t Dulcimer::m_numActiveNotes = 0;
 
 Dulcimer::Dulcimer() 
 {
-    // Initialize tracking arrays
-    m_outputStartTime.fill(0);
-    m_numActiveNotes = 0;
-    
     // Create shift register instances using factory
     m_shiftReg1 = ShiftRegisterFactory::create<NUM_REG1_OUTPUTS>(
         CFG_PINS_INSTRUMENT_ShiftRegister1);
@@ -38,36 +32,24 @@ void Dulcimer::periodic() {
 }
 
 void Dulcimer::checkSolenoidTimeouts() {
-    if (m_numActiveNotes == 0) return; // No active notes, skip checking
-
-    uint32_t currentTime = millis();
+    if (m_activeOutputs.none()) return;
+    const uint32_t currentTime = millis();
+    bool changed = false;
     for (uint8_t i = 0; i < NUM_OUTPUTS; i++) {
-        // Check if this note is active
-        if (m_outputStartTime[i] != 0) {
-            // Check if the solenoid on-time has expired
-            if (currentTime - m_outputStartTime[i] >= CFG_NOTE_TIMEOUT_MS) {
-
-                // Turn off the appropriate solenoid
-                if (i < NUM_REG1_OUTPUTS) {
-                    m_shiftReg1->setOutputEnabled(i, false);
-                } else if (i >= NUM_REG1_OUTPUTS && i < NUM_OUTPUTS) {
-                    m_shiftReg2->setOutputEnabled(i - NUM_REG1_OUTPUTS, false);
-                }
-                m_numActiveNotes--;
-                
-                // Clear tracking
-                m_outputStartTime[i] = 0;
-                
-                // Push Update
-                m_shiftReg1->update();
-                m_shiftReg2->update();
-                setInstrumentLedOff(OUTPUT_REG_TO_NOTE[i]);
-            }
+        if (m_activeOutputs[i] && currentTime - m_outputStartTime[i] >= CFG_NOTE_TIMEOUT_MS) {
+            releaseOutput(i);
+            changed = true;
         }
     }
+    if (changed) flushOutputs();
 }
 
 void Dulcimer::playNote(uint8_t instrument, uint8_t note, uint8_t velocity, uint8_t channel)
+{
+    playNote(instrument, note, velocity, channel, nullptr);
+}
+
+void Dulcimer::playNote(uint8_t instrument, uint8_t note, uint8_t velocity, uint8_t channel, const Distributor* owner)
 {
     if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS || note > 127 || channel >= Midi::NUM_CH) return;
 
@@ -78,10 +60,9 @@ void Dulcimer::playNote(uint8_t instrument, uint8_t note, uint8_t velocity, uint
     if (NOTE_TO_SHIFT_REG_OUTPUT[note] == 0) return;
     notePos--; // Decrement notePos by 1 to convert from 1-based to 0-based indexing
 
-    // Record when this note started without double-counting retriggers.
-    if (m_outputStartTime[notePos] == 0) {
-        m_numActiveNotes++;
-    }
+    m_activeOutputs.set(notePos);
+    m_owners[notePos] = owner;
+    m_channels[notePos] = channel;
     m_outputStartTime[notePos] = millis();
     
     // Turn on the appropriate solenoid
@@ -91,41 +72,45 @@ void Dulcimer::playNote(uint8_t instrument, uint8_t note, uint8_t velocity, uint
         m_shiftReg2->setOutputEnabled(notePos - NUM_REG1_OUTPUTS, true);
     }
     
-    // Push Update
-    m_shiftReg1->update();
-    m_shiftReg2->update();
+    flushOutputs();
     setInstrumentLedOn(notePos, channel, note, velocity);
 }
 
 void Dulcimer::stopNote(uint8_t instrument, uint8_t note, uint8_t velocity, uint8_t channel)
 {
-    if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS || note > 127) return;
+    if (!isNoteActive(instrument, note)) return;
+    releaseOutput(NOTE_TO_SHIFT_REG_OUTPUT[note] - 1);
+    flushOutputs();
+}
 
-    // Calculate note position
-    uint8_t notePos = NOTE_TO_SHIFT_REG_OUTPUT[note];
+bool Dulcimer::hasNote(uint8_t instrument, uint8_t note, uint8_t channel, const Distributor* distributor) {
+    if (!isNoteActive(instrument, note)) return false;
+    const uint8_t output = NOTE_TO_SHIFT_REG_OUTPUT[note] - 1;
+    return m_owners[output] == distributor && m_channels[output] == channel;
+}
 
-    // Check if note is maped to an output
-    if (NOTE_TO_SHIFT_REG_OUTPUT[note] == 0) return;
-    notePos--; // Decrement notePos by 1 to convert from 1-based to 0-based indexing
-    
-    // Turn off the appropriate solenoid
-    if (notePos < NUM_REG1_OUTPUTS) {
-        m_shiftReg1->setOutputEnabled(notePos, false);
-    } else if (notePos >= NUM_REG1_OUTPUTS && notePos < NUM_OUTPUTS) {
-        m_shiftReg2->setOutputEnabled(notePos - NUM_REG1_OUTPUTS, false);
+void Dulcimer::stopNotes(const Distributor* distributor, uint8_t channel) {
+    bool changed = false;
+    for (uint8_t i = 0; i < NUM_OUTPUTS; ++i) {
+        if (!m_activeOutputs[i] || (distributor && m_owners[i] != distributor)) continue;
+        if (channel != NONE && m_channels[i] != channel) continue;
+        releaseOutput(i);
+        changed = true;
     }
-    
-    // Clear tracking
-    const bool wasActive = m_outputStartTime[notePos] != 0;
-    m_outputStartTime[notePos] = 0;
-    if (wasActive && m_numActiveNotes > 0) {
-        m_numActiveNotes--;
-    }
+    if (changed) flushOutputs();
+}
 
-    // Push Update
+void Dulcimer::releaseOutput(uint8_t output) {
+    if (output < NUM_REG1_OUTPUTS) m_shiftReg1->setOutputEnabled(output, false);
+    else m_shiftReg2->setOutputEnabled(output - NUM_REG1_OUTPUTS, false);
+    m_activeOutputs.reset(output);
+    m_owners[output] = nullptr;
+    setInstrumentLedOff(OUTPUT_REG_TO_NOTE[output]);
+}
+
+void Dulcimer::flushOutputs() {
     m_shiftReg1->update();
     m_shiftReg2->update();
-    setInstrumentLedOff(note);
 }
 
 void Dulcimer::reset(uint8_t instrument) {
@@ -138,12 +123,11 @@ void Dulcimer::resetAll() {
     m_shiftReg1->disableAll();
     m_shiftReg2->disableAll();
     
-    m_shiftReg1->update();
-    m_shiftReg2->update();
+    flushOutputs();
     
     // Clear all tracking
-    m_outputStartTime.fill(0);
-    m_numActiveNotes = 0;
+    m_activeOutputs.reset();
+    m_owners.fill(nullptr);
     
     // Reset LEDs
     resetLEDs();
@@ -155,14 +139,14 @@ void Dulcimer::stopAll() {
 
 uint8_t Dulcimer::getNumActiveNotes(uint8_t instrument) {
     if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS) return 0;
-    return m_numActiveNotes;
+    return static_cast<uint8_t>(m_activeOutputs.count());
 }
 
 bool Dulcimer::isNoteActive(uint8_t instrument, uint8_t note) {
     if (instrument >= HardwareConfig::MAX_NUM_INSTRUMENTS || note > 127) return false;
     uint8_t notePos = NOTE_TO_SHIFT_REG_OUTPUT[note];
     if (notePos == 0) return false; // Note not mapped to an output
-    return m_outputStartTime[notePos-1] != 0;
+    return m_activeOutputs[notePos-1];
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////

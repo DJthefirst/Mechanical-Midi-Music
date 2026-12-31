@@ -39,6 +39,10 @@ private:
         Reader::Event event{};
         bool valid = false;
     };
+    struct Duration {
+        uint64_t us = 0;
+        uint32_t size = 0;
+    };
     bool fail(uint16_t error);
     bool readerFailure();
     bool select(uint16_t index);
@@ -61,6 +65,7 @@ private:
     std::array<Pending, Reader::MaxTracks> m_pending{};
     MidiMessage m_fileSysEx;
     std::vector<std::string> m_songs;
+    std::vector<Duration> m_durations;
     Dispatch m_dispatch;
     StopOutputs m_stopOutputs;
     ReportError m_reportError;

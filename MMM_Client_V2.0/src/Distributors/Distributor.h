@@ -50,7 +50,7 @@ private:
     std::unique_ptr<DistributionStrategy> m_distributionStrategy;
 
     //Settings
-    uint16_t m_distributorBools = 0; // Initialize with all features disabled
+    uint16_t m_distributorBools = DISTRIBUTOR_BOOL_MASK::NOTEOVERWRITE;
     uint8_t m_minNote = 0;
     uint8_t m_maxNote = 127;
     DistributionMethod m_distributionMethod = DistributionMethod::RoundRobinBalance;

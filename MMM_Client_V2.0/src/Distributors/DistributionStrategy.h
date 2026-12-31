@@ -27,6 +27,7 @@ protected:
     InstrumentControllerBase* m_instrumentController;
 
     uint8_t m_currentInstrument = 0;
+    bool canOverwriteInstrument() const;
 
     // Stops the note on an instrument if this distributor is the one playing it there.
     // Returns true if the note was stopped.

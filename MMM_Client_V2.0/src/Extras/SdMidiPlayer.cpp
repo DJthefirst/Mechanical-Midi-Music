@@ -11,6 +11,7 @@ SdMidiPlayer::SdMidiPlayer(Dispatch dispatch, StopOutputs stopOutputs, ReportErr
     : m_dispatch(dispatch), m_stopOutputs(stopOutputs), m_reportError(reportError), m_clock(clock) {}
 
 bool SdMidiPlayer::fail(uint16_t error) {
+    if (m_loaded) m_durations[m_index] = {};
     m_error = error;
     stop(State::Stopped);
     m_loaded = false;
@@ -37,6 +38,7 @@ bool SdMidiPlayer::begin() {
     m_positionUs = m_durationUs = 0;
     m_index = 0;
     m_songs.clear();
+    m_durations.clear();
     auto& card = Utility::Teensy41SdCardUtility::getInstance();
     if (!card.initialize()) return fail(SysExError::SdUnavailable);
     FsFile directory = card.openRead("/midi");
@@ -67,6 +69,7 @@ bool SdMidiPlayer::begin() {
     }
     if (directory.getError()) return fail(SysExError::IoError);
     std::sort(m_songs.begin(), m_songs.end());
+    m_durations.resize(m_songs.size());
     m_available = true;
     m_error = 0;
     return true;
@@ -172,21 +175,29 @@ bool SdMidiPlayer::select(uint16_t index) {
     if (m_songs.empty()) { m_error = SysExError::NoSong; return false; }
     if (index >= m_songs.size()) { m_error = SysExError::InvalidSongIndex; return false; }
     stop(State::Stopped);
+    if (m_loaded && index == m_index) {
+        m_positionUs = 0;
+        m_error = 0;
+        return rewind();
+    }
     m_loaded = false;
     m_reader.close();
     const std::string path = "/midi/" + m_songs[index];
     if (!m_file.open(path.c_str())) return fail(SysExError::IoError);
     if (!m_reader.open(m_file)) return readerFailure();
     if (!rewind()) return false;
-    uint32_t count = 0;
-    for (int track; (track = nextTrack()) >= 0;) {
-        if (++count > MaxScanEvents) return fail(SysExError::CapacityExceeded);
-        if (!consume(static_cast<uint16_t>(track), false)) return false;
+    auto& duration = m_durations[index];
+    if (!duration.us || duration.size != m_file.size()) {
+        uint32_t count = 0;
+        for (int track; (track = nextTrack()) >= 0;) {
+            if (++count > MaxScanEvents) return fail(SysExError::CapacityExceeded);
+            if (!consume(static_cast<uint16_t>(track), false)) return false;
+        }
+        if (m_fileSysEx.length || m_timeUs < 1000) return fail(SysExError::InvalidMidiFile);
+        duration = {m_timeUs, m_file.size()};
+        if (!rewind()) return false;
     }
-    if (m_fileSysEx.length) return fail(SysExError::InvalidMidiFile);
-    m_durationUs = m_timeUs;
-    if (!durationMs()) return fail(SysExError::InvalidMidiFile);
-    if (!rewind()) return false;
+    m_durationUs = duration.us;
     m_index = index;
     m_positionUs = 0;
     m_loaded = true;

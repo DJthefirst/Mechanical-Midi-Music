@@ -859,6 +859,8 @@ Source: [controller base](../src/Instruments/InstrumentControllerBase.h), [defau
 
 ### 9.1 Required logical operations
 
+Routed Note Off calls the distributor-aware `stopNote` overload, which returns whether it stopped a matching note. Controllers that allow overlapping voices with the same slot, pitch, and channel should override it to select the voice by distributor. Direct Note Off still uses the four-argument overload.
+
 | Operation | Input | Required behavior |
 | --- | --- | --- |
 | Initialize | Validated engine and hardware profile | Allocate/claim resources and establish safe outputs, or explicit failure |
@@ -879,6 +881,8 @@ Source: [controller base](../src/Instruments/InstrumentControllerBase.h), [defau
 **ENG-03:** Reset/all-off semantics SHALL be explicit for engines where one "instrument slot" contains multiple actuators. A Dulcimer slot is not equivalent to one mono PWM output.
 
 ### 9.2 Current reusable engines and products
+
+[SwNoteScheduler](../src/Instruments/Components/SwNoteScheduler.h) owns the timer and effect state for SwPWM and MultiPhase. [NoteTable](../src/Instruments/Components/NoteTable.h) contains the Q8, pitch-bend, and vibrato helpers. The drivers handle note routing, timeouts, and output changes; Hardware PWM uses the pitch-bend helpers directly.
 
 | Engine/product | Current behavior to reproduce or deliberately revise |
 | --- | --- |

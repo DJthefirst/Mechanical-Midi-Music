@@ -73,6 +73,7 @@ namespace MidiCC {
     constexpr uint8_t SoundBrightness = 74;
     constexpr uint8_t SoundControl6 = 75;
     constexpr uint8_t SoundControl7 = 76;
+    constexpr uint8_t VibratoRate = SoundControl7;
     constexpr uint8_t SoundControl8 = 77;
     constexpr uint8_t SoundControl9 = 78;
     constexpr uint8_t SoundControl10 = 79;

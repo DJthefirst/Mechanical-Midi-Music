@@ -29,27 +29,55 @@ namespace NoteTables {
         8372.018090, 8869.844191, 9397.272573, 9956.063479, 10548.081821, 11175.303406, 11839.821527, 12543.853951 //C9 - G9
     };
 
+    ////////////////////////////////////////////////////////////////////////////////////////////////////
+    // Pitch Bend Utility Functions
+    ////////////////////////////////////////////////////////////////////////////////////////////////////
+
+    // Returns the pitch bend multiplier for a given pitch bend value
     inline float pitchBendMultiplier(uint16_t pitchBend) {
         // Pitch bend range: 0x0000 to 0x3FFF (center: 0x2000)
-        // ±2 semitones range
-        float bendSemitones = ((int16_t)pitchBend - 0x2000) * 2.0f / 0x2000;
+        const float bendSemitones = (static_cast<int32_t>(pitchBend) - Midi::CTRL_CENTER)
+            * static_cast<float>(CFG_PITCH_BEND_DEPTH_SEMITONES) / Midi::CTRL_CENTER;
         return std::pow(2.0f, bendSemitones / 12.0f);
     }
 
+    // Applies pitch bend to a base frequency
     inline float applyPitchBend(float baseFrequency, uint16_t pitchBend) {
         return baseFrequency * pitchBendMultiplier(pitchBend);
     }
 
-    inline uint32_t applyPitchBendToNoteQ8(uint8_t note, uint16_t pitchBend,
-                                           uint32_t resolutionUs = CFG_TIMER_RESOLUTION_US,
-                                           uint32_t transitionsPerCycle = 2) {
-        const double frequency = static_cast<double>(applyPitchBend(noteFrequency[note], pitchBend));
-        const double periodQ8 = 1000000.0 * PERIOD_FRACTION_SCALE /
-            (frequency * transitionsPerCycle * resolutionUs);
+    ////////////////////////////////////////////////////////////////////////////////////////////////////
+    // Q8 Period Utility Functions
+    ////////////////////////////////////////////////////////////////////////////////////////////////////
+
+    // Calculates the period in Q8 format for a given frequency, resolution, and transitions per cycle
+    constexpr uint32_t periodQ8ForFrequency(double frequency, uint32_t resolutionUs, uint32_t transitionsPerCycle) {
+        const double periodQ8 = 1000000.0 * PERIOD_FRACTION_SCALE / (frequency * transitionsPerCycle * resolutionUs);
         const uint32_t roundedPeriod = static_cast<uint32_t>(periodQ8 + 0.5);
         return roundedPeriod > 0 ? roundedPeriod : 1;
     }
 
+    // Applies pitch bend to a note and returns the period in Q8 format
+    inline uint32_t applyPitchBendToNoteQ8(uint8_t note, uint16_t pitchBend,
+        uint32_t resolutionUs = CFG_TIMER_RESOLUTION_US, uint32_t transitionsPerCycle = 2) {
+        return periodQ8ForFrequency(applyPitchBend(noteFrequency[note], pitchBend), resolutionUs, transitionsPerCycle);
+    }
+
+    // Returns the period in Q8 format for a given note and pitch bend, using a fixed number of transitions per cycle
+    template<uint32_t Transitions>
+    inline uint32_t notePeriodQ8(uint8_t note, uint16_t bend) {
+        static constexpr auto periods = [] {
+            std::array<uint32_t, 128> values{};
+            for (size_t i = 0; i < values.size(); ++i) {
+                values[i] = periodQ8ForFrequency(static_cast<float>(noteFrequency[i]), CFG_TIMER_RESOLUTION_US, Transitions);
+            }
+            return values;
+        }();
+        return bend == Midi::CTRL_CENTER ? periods[note] :
+            applyPitchBendToNoteQ8(note, bend, CFG_TIMER_RESOLUTION_US, Transitions);
+    }
+
+    // Advances the phase accumulator by one step and returns true if the period has elapsed
     inline bool advancePeriodQ8(uint32_t periodQ8, uint32_t& phaseQ8) {
         if (periodQ8 == 0) return false;
         phaseQ8 += PERIOD_FRACTION_SCALE;
@@ -57,65 +85,63 @@ namespace NoteTables {
         phaseQ8 -= periodQ8;
         return true;
     }
-    
-    // Note validation
-    constexpr bool isValidNote(uint8_t note) {
-        return note < 128;
-    }
-    
-    // Note range limiting
-    constexpr uint8_t clampNote(uint8_t note, uint8_t minNote, uint8_t maxNote) {
-        if (note < minNote) return minNote;
-        if (note > maxNote) return maxNote;
-        return note;
-    }
 
     ////////////////////////////////////////////////////////////////////////////////////////////////////
     // Vibrato Utility Functions
     ////////////////////////////////////////////////////////////////////////////////////////////////////
-    
-    // Update vibrato phase counter (call periodically during tick)
-    // Returns new phase value after increment and wrap-around
-    inline uint16_t updateVibratoPhase(uint16_t currentPhase, uint8_t rate) {
-        currentPhase += rate;
-        if (currentPhase >= 36000) {
-            currentPhase -= 36000;
+
+#ifdef CFG_VIBRATO_ENABLED
+    // One quarter of a sine wave, scaled to 32767. Mirror it for the other quadrants.
+    inline constexpr uint16_t vibratoSine[] = {
+        0,804,1608,2410,3212,4011,4808,5602,6393,7179,7962,8739,9512,10278,11039,11793,
+        12539,13279,14010,14732,15446,16151,16846,17530,18204,18868,19519,20159,20787,21403,22005,22594,
+        23170,23731,24279,24811,25329,25832,26319,26790,27245,27683,28105,28510,28898,29268,29621,29956,
+        30273,30571,30852,31113,31356,31580,31785,31971,32137,32285,32412,32521,32609,32678,32728,32757,32767
+    };
+
+    constexpr uint32_t vibratoScale = 1u << 24;
+    constexpr auto vibratoMultipliers() {
+        // C++17 exp2 is not constexpr. Compute one small semitone step with exp(x)
+        // and use reciprocal period ratios for equal upward and downward pitch shifts.
+        constexpr double x = 0.6931471805599453 * CFG_VIBRATO_DEPTH_SEMITONES / (12.0 * 127);
+        double step = 1.0;
+        for (int n = 6; n > 0; --n) step = 1.0 + x * step / n;
+        std::array<uint32_t, 255> ratios{};
+        double ratio = 1.0;
+        for (int i = 0; i <= 127; ++i) {
+            ratios[127 + i] = static_cast<uint32_t>(vibratoScale / ratio + 0.5);
+            ratios[127 - i] = static_cast<uint32_t>(vibratoScale * ratio + 0.5);
+            ratio *= step;
         }
-        return currentPhase;
+        return ratios;
     }
-    
-    // Calculate vibrato offset using optimized triangle wave
-    // phase: 0-35999 (full cycle)
-    // depth: 0-127 (modulation wheel value)
-    // Returns: offset value to apply to period
-    inline int16_t calculateVibratoOffset(uint16_t phase, uint8_t depth) {
-        if (depth == 0) return 0;
-        
-        int16_t vibratoOffset;
-        
-        // Optimized triangle wave using bit shifts where possible
-        if (phase < 18000) {
-            // Rising from -127 to +127
-            vibratoOffset = ((int32_t)phase * 254 / 18000) - 127;
-        } else {
-            // Falling from +127 to -127  
-            vibratoOffset = 127 - ((int32_t)(phase - 18000) * 254 / 18000);
+
+    struct VibratoChannel {
+        uint16_t rateMilliHz = 5000;
+        uint8_t depth = 0;
+
+        void controlChange(uint8_t controller, uint8_t value) {
+            if (value > 127) return;
+            if (controller == MidiCC::ModulationWheel) depth = value;
+            if (controller == MidiCC::VibratoRate) {
+                rateMilliHz = value <= 64 ? (value * 5000u + 32) / 64
+                                          : 5000u + ((value - 64) * 5000u + 31) / 63;
+            }
         }
-        
-        // Apply depth scaling using bit shift (>> 7 is divide by 128)
-        vibratoOffset = (vibratoOffset * depth) >> 7;
-        
-        return vibratoOffset;
-    }
-    
-    inline uint32_t applyVibratoToPeriodQ8(uint32_t activePeriodQ8, int16_t vibratoOffset) {
-        const int64_t adjustment =
-            (static_cast<int64_t>(activePeriodQ8) * vibratoOffset) >> 10;
-        int64_t targetPeriod = static_cast<int64_t>(activePeriodQ8) - adjustment;
-        const int64_t minimumPeriod = 10 * PERIOD_FRACTION_SCALE;
-        const int64_t maximumPeriod = 65000 * PERIOD_FRACTION_SCALE;
-        if (targetPeriod < minimumPeriod) targetPeriod = minimumPeriod;
-        if (targetPeriod > maximumPeriod) targetPeriod = maximumPeriod;
-        return static_cast<uint32_t>(targetPeriod);
-    }
+
+        uint32_t periodQ8(uint32_t base, uint32_t& phase, uint32_t elapsedMs) const {
+            if (!depth || !rateMilliHz) return base;
+            // MilliHertz times milliseconds gives millionths of a cycle.
+            phase = (phase + static_cast<uint64_t>(rateMilliHz) * elapsedMs) % 1000000;
+            const uint8_t sample = static_cast<uint8_t>((phase * 256 + 500000) / 1000000);
+            const uint8_t index = sample & 63;
+            const uint32_t sine = vibratoSine[(sample & 64) ? 64 - index : index];
+            const int offset = (sine * depth + 16383) / 32767;
+            static constexpr auto ratios = vibratoMultipliers();
+            const uint32_t ratio = ratios[(sample & 128) ? 127 - offset : 127 + offset];
+            const uint32_t period = (static_cast<uint64_t>(base) * ratio + vibratoScale / 2) / vibratoScale;
+            return period ? period : 1;
+        }
+    };
+#endif
 }
